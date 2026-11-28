@@ -24,3 +24,16 @@ export function distinctParts(names) {
   if (parts.some((p) => !p || p.length > MAX_PART) || new Set(parts).size < parts.length) return null;
   return parts;
 }
+
+/**
+ * `name` cut at its end to what `fits` accepts: the name itself, or its longest
+ * start followed by "…" ("demo_300K…"); '' when not even one character fits.
+ */
+export function nameStart(name, fits) {
+  if (fits(name)) return name;
+  for (let n = name.length - 1; n > 0; n--) {
+    const text = `${name.slice(0, n)}…`;
+    if (fits(text)) return text;
+  }
+  return '';
+}

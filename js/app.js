@@ -2,14 +2,15 @@ import { COLORMAPS } from './colormaps.js';
 import { cutAxis, cutBand, cutCrossing, cutEdges } from './cut.js';
 import { exportPlan } from './export.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
-import { distinctParts } from './names.js';
+import { distinctParts, nameStart } from './names.js';
 import { DOUBLE_TAP_MS, tapTracker } from './gestures.js';
-import { cartesianBasis, isDirect, isHKL, nominalCell, planeGeometry, reciprocalMetric } from './nexus.js';
+import { cartesianBasis, isDirect, nominalCell, planeGeometry, reciprocalMetric } from './nexus.js';
 import { parseBins, powderPlan, qExtent } from './powder.js';
 import { setupReindex } from './reindex-ui.js';
 import { setupRigaku } from './rigaku-ui.js';
 import { setupUBRefine } from './ub-refine-ui.js';
 import { IDENTITY_MAP } from './slab.js';
+import { foldsWhenApplied, gridSwitch, rowWraps } from './ui-rules.js';
 import { closeGroup, formatOp, indexMaps, metricChange, parseOps, PRESETS } from './symmetry.js';
 import { keepCentreIn, panWindow, pinchRange, wheelZoomFactor, zoomRange, zoomWindow } from './viewzoom.js';
 
@@ -74,7 +75,7 @@ let slots = [null, null, null], compareView = 'split', pendingCompare = [];
 const LETTERS = ['A', 'B', 'C', 'D'];
 // Symmetry and mask to apply once the next file opens (?sym= and ?mask=, or the demo).
 let pendingProcessing = null;
-// True while a mask asked for by a link or the demo is being built: its card folds when it is done.
+// True while the mask job running was asked for by a link or the demo: its card folds when it is done (applyMask()).
 let foldMask = false;
 const DEMO = { url: 'examples/demo_300K.nxs', compare: 'examples/demo_10K.nxs', sym: '6/mmm', mask: '1' };
 // True while the color range is the automatic one (not edited by hand).
@@ -504,7 +505,7 @@ const handlers = {
     $('mask-clear').disabled = $('mask-download').disabled = $('mask-removed').disabled = !mask;
     if (!mask) $('mask-removed').checked = false;
     showMask(seconds);
-    if (foldMask && mask) setFolded($('mask'), true);
+    if (foldsWhenApplied(foldMask && mask, $('mask-status').className)) setFolded($('mask'), true);
     foldMask = false;
     panels.forEach((p) => request(p, 'a'));
     requestIso();
@@ -689,6 +690,8 @@ function describe() {
       + (l ? `\na ${l.a.toFixed(4)}, b ${l.b.toFixed(4)}, c ${l.c.toFixed(4)} Å, γ ${l.gamma.toFixed(3)}°` : '')
       + (o.mask ? `\nmask: ${pct((o.mask.edge + o.mask.outlier) / o.mask.measured)} removed` : '')]);
   }
+  // What the views show changed (symmetry, mask, datasets): their headers are laid out again.
+  fitHeads(true);
   $('info-meta').innerHTML = items.map(([k, v]) => `<dt>${escapeHTML(k)}</dt><dd>${escapeHTML(v).replace(/\n/g, '<br>')}</dd>`).join('');
   updateStates();
   showExport();
@@ -786,15 +789,50 @@ function viewShell(key, badge, title) {
     }
   });
   // Header details that do not fit beside the title go on a second line, instead of ending in "…".
+  // The wrap is decided per row of views (fitHeads()): again from scratch when a header's width changes,
+  // and when its details change only ever toward two lines.
   const head = section.querySelector('.view-head'), caption = section.querySelector('.view-caption');
-  const fitHead = () => {
-    head.classList.remove('two-line');
-    head.classList.toggle('two-line', caption.scrollWidth > caption.clientWidth + 1);
-  };
-  new ResizeObserver(fitHead).observe(head);
-  new MutationObserver(fitHead).observe(caption, { childList: true, characterData: true, subtree: true });
-  views[key] = { section, focusBtn, maxBtn };
+  views[key] = { section, focusBtn, maxBtn, head, caption, pos: section.querySelector('.view-pos'), widest: '', width: 0 };
+  new ResizeObserver(() => {
+    const v = views[key], width = Math.round(head.clientWidth);
+    if (v.head !== head || width === v.width) return;
+    v.width = width;
+    fitHeads(true);
+  }).observe(head);
+  new MutationObserver(() => fitHeads(false)).observe(caption, { childList: true, characterData: true, subtree: true });
   return { section, actions, focusBtn, maxBtn, q: (sel) => section.querySelector(sel) };
+}
+
+/**
+ * Whether each view's header details go on a second line. Views whose headers
+ * are equally wide (a row of the layout) decide together, so their plots keep
+ * the same height, and each is measured with its widest position readout, so
+ * moving a slice does not change the answer (see rowWraps()). `reset` decides
+ * again from scratch: after a header's width changed, or what the views show.
+ */
+function fitHeads(reset) {
+  const rows = new Map();
+  for (const v of Object.values(views)) {
+    const width = Math.round(v.head.clientWidth);
+    if (width > 0) rows.set(width, [...(rows.get(width) ?? []), v]);
+  }
+  const range = document.createRange();
+  for (const row of rows.values()) {
+    const wrapped = row.some((v) => v.head.classList.contains('two-line'));
+    let needs = [];
+    if (reset || !wrapped) {
+      // On one line, with the widest readout: the details need their text's width and a few pixels to spare.
+      const shown = row.map((v) => v.pos.textContent);
+      row.forEach((v) => { v.head.classList.remove('two-line'); if (v.widest) v.pos.textContent = v.widest; });
+      needs = row.map((v) => {
+        range.selectNodeContents(v.caption);
+        return !!v.caption.textContent && range.getBoundingClientRect().width + 12 > v.caption.clientWidth;
+      });
+      row.forEach((v, i) => { if (v.widest) v.pos.textContent = shown[i]; });
+    }
+    const wrap = rowWraps(needs, wrapped, reset);
+    for (const v of row) v.head.classList.toggle('two-line', wrap);
+  }
 }
 
 /** The badge of the 3-D view, I(Q) and the cut, which share the fourth place: a switch between them, `key` on. */
@@ -807,9 +845,10 @@ function setupViewer() {
   $('cmap').value = meta.signed ? 'coolwarm' : cmapChoice;
   describe();
   // The grid switch is the "HKL grid" on r.l.u. axes, where its lines are integer H, K and L.
-  const hkl = meta.dims.every(isHKL);
-  $('grid-label').textContent = hkl ? 'HKL grid' : 'Integer grid';
-  $('grid-wrap').title = hkl ? 'Lines at integer H, K and L in each slice' : "Lines at whole-number values of each slice's axes";
+  const grid = gridSwitch(meta.dims);
+  $('grid-label').textContent = grid.label;
+  $('grid-wrap').title = grid.title;
+  $('display-options').title = `More display options: softening, view range, guides, ${grid.name}, cell angles`;
   $('angles-wrap').hidden = !LAYOUT.some(([, x, y]) => planeGeometry(meta.dims, meta.lattice, x, y).lattice);
   // Placeholders until the first three slices arrive and autoRange() runs.
   $('vmin').value = 0;
@@ -865,6 +904,8 @@ function setupViewer() {
     p.center.value = center;
     p.width.value = roundTo(3 * step, step);
     p.pos.textContent = `${F.label} = ${fmt(center)}`;
+    // The widest readout the sliders can give, for the header's layout (fitHeads()).
+    views[key].widest = [lo, hi, lo + step, hi - step, center].map((x) => `${F.label} = ${fmt(roundTo(x, step))}`).reduce((a, b) => (b.length > a.length ? b : a));
     p.slider.oninput = () => { p.center.value = p.slider.value; request(p); };
     p.center.oninput = () => { p.slider.value = p.center.value; paint(p.slider); request(p); };
     p.wslider.oninput = () => { p.width.value = p.wslider.value; request(p); };
@@ -877,9 +918,12 @@ function setupViewer() {
       if (p.pointers.size === 2) startPinch(p, ev);
       else if (p.pointers.size < 2) {
         if (ev.button === 1) ev.preventDefault(); // no autoscroll
+        // A press on a dataset tag shows its file name (on release) and does nothing else; Shift or the middle button still pan.
+        p.tagDown = !panStart(ev) && ev.button === 0 ? tagAt(p, ev) : null;
         if (panStart(ev)) startBox(p, ev, true);
-        else (clickMode === 'cut' ? startCutDrag : startBox)(p, ev);
+        else if (!p.tagDown) (clickMode === 'cut' ? startCutDrag : startBox)(p, ev);
       }
+      if (p.pointers.size > 1) p.tagDown = null;
     };
     p.canvas.onpointermove = (ev) => {
       countTap(p.taps, ev);
@@ -899,19 +943,20 @@ function setupViewer() {
       if (p.pinch) { if (p.pointers.size < 2) p.pinch = null; }
       else if (p.cutDrag) p.cutDrag = null;
       else endBox(p, ev);
-      // A tap on a dataset tag shows its full file name for a few seconds (a finger has no hover).
-      const tag = ev.pointerType !== 'mouse' && tagAt(p, ev);
+      // A tap or click on a dataset tag shows its full file name; after a tap it stays a few seconds (a finger has no hover).
+      const tag = p.tagDown && tagAt(p, ev);
+      p.tagDown = null;
       if (tag) {
         showTagName(p, tag);
         clearTimeout(p.nameTimer);
-        p.nameTimer = setTimeout(() => { p.nameTimer = null; p.hover.hidden = true; }, 3000);
+        p.nameTimer = ev.pointerType === 'mouse' ? null : setTimeout(() => { p.nameTimer = null; p.hover.hidden = true; }, 3000);
       }
       if (countTap(p.taps, ev)) resetSlice(p);
     };
     p.canvas.onpointercancel = (ev) => {
       countTap(p.taps, ev);
       p.pointers.delete(ev.pointerId);
-      p.drag = p.pinch = p.cutDrag = null;
+      p.drag = p.pinch = p.cutDrag = p.tagDown = null;
       p.canvas.classList.remove('panning');
       redraw();
     };
@@ -1635,7 +1680,9 @@ function draw(p, canvas, w, h, dpr, exporting = false) {
   const shown = compareShown(), split = splitLayout(u0, u1, v0, v1);
   // Exports end in a colorbar, or one per dataset shown when each has its own range.
   const bars = s.ranges ? split.parts.map(([k]) => k) : [0];
-  const pad = { l: 58, r: exporting ? 76 + BAR_STEP * (bars.length - 1) : 20, t: exporting ? 40 : 14, b: 46 };
+  // Exports that compare datasets name their files on a line under the title (the tags hold short labels).
+  const named = exporting && shown ? split.parts.map(([k]) => `${LETTERS[k]} ${k ? slots[k - 1].name : sourceName}`) : [];
+  const pad = { l: 58, r: exporting ? 76 + BAR_STEP * (bars.length - 1) : 20, t: exporting ? (named.length ? 56 : 40) : 14, b: 46 };
   const aw = Math.max(10, w - pad.l - pad.r), ah = Math.max(10, h - pad.t - pad.b);
   let sx = aw / (xmax - xmin), sy = ah / (ymax - ymin);
   if (g.equal) sx = sy = Math.min(sx, sy);
@@ -1819,6 +1866,7 @@ function draw(p, canvas, w, h, dpr, exporting = false) {
   c.fillStyle = INK2;
   const extras = `${symmetryNote(d)}${mask ? ` · mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : ''}${d.removed ? ' · removed only' : ''}`;
   c.fillText(`slab ${fmt(d.slab[0])} to ${fmt(d.slab[1])}${extras}`, 20 + titleWidth, 24);
+  if (named.length) c.fillText(nameStart(named.join('  ·  '), (t) => c.measureText(t).width <= w - 20), 10, 41);
 
   // Colorbars (exports only): one, or one per dataset shown under its letter when each has its own range.
   const lut = LUTS[s.cmap], cw = 10, top = pad.t + 4, bottom = h - pad.b, span = bottom - top;
@@ -1888,8 +1936,8 @@ function splitLayout(u0, u1, v0, v1) {
  * toward its neighbouring corners `along` (same row) and `side` (same column).
  * The tag grows right and up from the corner, or to the left / down when `left` / `down`.
  * The name is `label`, the part of the file name that differs from the other
- * datasets' (see nameLabels()); without one, or when it does not fit, the file
- * name shortened to fit. Returns the tag's box { x, y, w, h }.
+ * datasets' (see nameLabels()); without one, or when it does not fit, the start
+ * of the file name ("demo_300K…"). Returns the tag's box { x, y, w, h }.
  */
 function datasetTag(c, letter, name, label, at, along, side, room, left = false, down = false) {
   const unit = ([x, y]) => {
@@ -1902,9 +1950,8 @@ function datasetTag(c, letter, name, label, at, along, side, room, left = false,
   c.font = `600 12px ${SANS}`;
   const h = 26, badge = 20, maxText = room - badge - 16;
   const fits = (t) => c.measureText(t).width <= maxText;
-  // Without a label, a long name keeps the part that differs from another dataset's name (A's, or B's for A).
-  const text = label && fits(label) ? label
-    : maxText > 24 ? shortenName(name, fits, name === sourceName ? others()[0]?.name : sourceName) : '';
+  // Without a label, or when it does not fit: the start of the file name, cut at its end.
+  const text = label && fits(label) ? label : maxText > 24 ? nameStart(name, fits) : '';
   const tw = text && fits(text) ? c.measureText(text).width : 0;
   const w = 3 + badge + (tw ? 7 + tw + 9 : 3), x0 = left ? x - w : x, top = down ? y : y - h;
   c.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -2004,6 +2051,9 @@ function showTagName(p, tag) {
 }
 
 function hover(p, e) {
+  // The readout is the pointer's from here on: a tapped tag's name does not hide it later.
+  clearTimeout(p.nameTimer);
+  p.nameTimer = null;
   // Over a dataset tag: its full file name, also as the tooltip.
   const tag = tagAt(p, e), title = tag ? `Dataset ${tag.letter}: ${tag.name}` : '';
   if (p.canvas.title !== title) p.canvas.title = title;
@@ -2136,7 +2186,10 @@ function showSymmetry() {
 
 // ---- Mask -------------------------------------------------------------------------------
 
-function applyMask(clear = false) {
+/** Build the mask from the card's fields (or clear it); `fold` folds the card once it is built (processing from a link or the example). */
+function applyMask(clear = false, fold = false) {
+  // Only the job started below may fold the card: not an earlier one still building, nor a request that fails here.
+  foldMask = false;
   if (!panels.length) return; // viewer not ready yet
   const radius = clear ? 0 : Math.round(Number($('mask-erode').value) || 0);
   const k = clear ? 0 : Number($('mask-k').value) || 0;
@@ -2157,6 +2210,7 @@ function applyMask(clear = false) {
   $('mask-status').className = 'note';
   $('mask-status').textContent = radius || k ? 'Building mask…' : 'Clearing mask…';
   worker.postMessage({ type: 'mask', id: ++requestId, radius, k, maps: symmetry.maps, symmetry: symmetry.name });
+  foldMask = fold;
   for (const d of readyOthers()) sendCompareMask(d, radius, k);
 }
 
@@ -2526,15 +2580,14 @@ function applyPendingProcessing() {
     $('sym-ops').value = preset[0] === '1' ? '' : preset[1];
     applySymmetry();
     // Applied without a warning, the card folds to its header (see setFolded()).
-    if (symmetry.ops.length > 1 && $('sym-status').className === 'note') setFolded($('symmetry'), true);
+    if (foldsWhenApplied(symmetry.ops.length > 1 && symmetry.name === preset[0], $('sym-status').className)) setFolded($('symmetry'), true);
   }
   if (p?.mask) {
     const [radius = 0, k = 0] = p.mask.split(',').map(Number);
     $('mask-erode').value = radius;
     $('mask-k').value = k;
-    applyMask();
     // Folded once the mask is built (the mask handler); an error leaves the card open.
-    foldMask = true;
+    applyMask(false, true);
   }
 }
 
@@ -3145,7 +3198,8 @@ function drawCurves(plot, canvas, w, h, dpr, exporting = false) {
   if (((layers.length > 1 || cover) && aw >= 280 && ah >= 160) || exporting) {
     c.font = `600 11.5px ${SANS}`;
     const items = layers.map((l) => [l.color, `${layers.length > 1 ? `${l.letter}  ` : ''}${shortName(l.name, 32)}`, []]);
-    if (cover) items.push([COVER, 'coverage (right axis)', COVER_DASHES[0]]);
+    // Coverage: one entry, or one per dataset with its dashes when comparing.
+    if (cover) layers.forEach((l, i) => items.push([COVER, `${layers.length > 1 ? `${l.letter} ` : ''}coverage (right axis)`, COVER_DASHES[i % COVER_DASHES.length]]));
     const lw = Math.max(...items.map(([, t]) => c.measureText(t).width)) + 38, lh = 18 * items.length + 10;
     const lx = pad.l + aw - lw - 8, ly = pad.t + 8;
     c.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -4045,8 +4099,10 @@ function compareHandlers(d) {
     error: ({ fixed, message }) => {
       const p = panels.find((q) => q.fixed === fixed);
       if (!p) {
+        // A file that did not open gets the line on which files do, as A's (fail()).
+        const opening = !d.ready;
         closeCompare(d.slot);
-        error(`Dataset ${d.letter}: ${message}`);
+        error(`Dataset ${d.letter}: ${message}`, opening);
         return;
       }
       const layer = p.more[d.slot];
@@ -4129,7 +4185,9 @@ function showCompare() {
   // On a phone the chips are compact: the letter and the part of the name that differs (the full name is the tooltip).
   const short = phoneBar.matches ? nameLabels() : [];
   const chipName = (el, k, name, other) => {
-    if (short[k]) { setFileName(el, short[k]); el.title = name; } else setFileName(el, name, other);
+    if (short[k]) { setFileName(el, short[k]); el.title = name; }
+    // A compact chip without a short label keeps the end of its name, cut once, at the start.
+    else setFileName(el, name, phoneBar.matches ? null : other);
   };
   if (sourceName) chipName($('dataset-name'), 0, sourceName, list[0]?.name ?? null);
   const title3d = views['3d']?.section.querySelector('.view-title');

@@ -253,6 +253,10 @@ body.panel-collapsed .panel { visibility: hidden; }
 .panel .sub.folded { padding-top: 0.9rem; padding-bottom: 0.9rem; }
 .panel .sub.folded .sub-head .chev { transform: rotate(-90deg); }
 .panel .sub.folded > :not(.sub-head) { display: none; }
+/* A folded card's header is one line: the chevron, the title (cut with "…" if it must be) and the badge, without the icon. */
+.panel .sub.folded .sub-head > svg:not(.chev) { display: none; }
+.panel .sub.folded .sub-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel .sub.folded .state { flex: none; }
 .sub-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sub-title { font-size: 1.25rem; font-weight: 650; }
 /* What a card does is its title's tooltip. */
@@ -620,7 +624,9 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
   /* Comparing on a phone: every dataset keeps a compact chip, its letter and the part of its name that
      differs (app.js, showCompare), without facts or the remove button; the chips scroll when they do not fit. */
   .datasets { overflow-x: auto; scrollbar-width: none; }
-  body.has-others .ds { flex: 0 1 auto; min-width: 3.4rem; padding: 0 0.8rem 0 0.7rem; gap: 0.6rem; }
+  /* A chip keeps its width, its letter and short name (up to 12rem), so with three or four the row scrolls. */
+  body.has-others .ds { flex: none; max-width: 12rem; padding: 0 0.8rem 0 0.7rem; gap: 0.6rem; }
+  body.has-others .ds-name { max-width: 7.6rem; }
   body.has-others .ds-b { padding: 0; }
   body.has-others .ds-main { padding: 0 0.8rem 0 0.7rem; gap: 0.6rem; }
   body.has-others :is(.ds-facts, #open > .ds-icon, .ds-b > .icon-btn) { display: none; }
@@ -877,7 +883,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
         <input id="vmax" class="num" type="number" step="any" aria-label="vmax" title="High end of the color scale">
         <div id="scale" class="segmented sm" data-value="asinh" role="group" aria-label="Color scale"><button type="button" data-value="asinh" class="on" title="Asinh: nearly linear below the softening value, logarithmic above">asinh</button><button type="button" data-value="linear" title="Linear">lin</button><button type="button" data-value="log" title="Logarithmic">log</button></div>
         <button id="auto" class="btn btn-ghost btn-xs" type="button" title="vmin 0, vmax at the 97th percentile and softening at the median of positive values in the current slices">Auto</button>
-        <button class="icon-btn" type="button" title="More display options: softening, view range, guides, HKL grid, cell angles" aria-haspopup="dialog" aria-expanded="false" data-pop="pop-display">
+        <button id="display-options" class="icon-btn" type="button" title="More display options: softening, view range, guides, HKL grid, cell angles" aria-haspopup="dialog" aria-expanded="false" data-pop="pop-display">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5" fill="#fff"/><circle cx="10.5" cy="8" r="1.5" fill="#fff"/><circle cx="7" cy="11.5" r="1.5" fill="#fff"/></svg></button>
       </div>
       <span class="spacer"></span>
@@ -1035,7 +1041,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     <div id="soft-wrap" class="prow" title="Asinh softening: values below it are shown nearly linearly"><label class="plabel" for="soft">Softening</label><input id="soft" class="num" type="number" min="0" step="any"></div>
     <div class="prow" title="Show ± this many r.l.u. around the origin; empty for the full range"><label class="plabel" for="limit">View ±</label><input id="limit" class="num" type="number" min="0" step="any" placeholder="full range"></div>
     <label class="switch"><input id="guides" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Guides where the other slices cut</span></label>
-    <label id="grid-wrap" class="switch" title="Lines at integer H, K and L in each slice"><input id="grid" type="checkbox"><span class="switch-track"></span><span id="grid-label" class="switch-label">HKL grid</span></label>
+    <label id="grid-wrap" class="switch" title="Lines at integer values of each slice's axes, in r.l.u."><input id="grid" type="checkbox"><span class="switch-track"></span><span id="grid-label" class="switch-label">HKL grid</span></label>
     <label id="angles-wrap" class="switch" title="Snap direct-cell angles within 1° of 60°, 90° or 120°"><input id="angles" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Nominal cell angles (60/90/120°)</span></label>
   </div>
 </div>
