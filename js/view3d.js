@@ -9,6 +9,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // Outline colors follow the page's axis hues: H amber, K blue, L green.
 const PLANE_COLORS = [0xd98a0b, 0x2f74e6, 0x13a36b];
+// Axis letters: dark text at a fixed size on screen, in CSS px at the UI scale (see labelScale()).
+const LABEL_PX = 13, LABEL_BOX_PX = 20, LABEL_INK = '#121821';
+// The box edge drawn as each axis, [corner, bit] (corner bit d set: the high end of axis d): H and L from
+// the low corner, K at high H, the edges that face the camera at its starting direction.
+const AXIS_EDGES = [[0, 1], [1, 2], [0, 4]];
+// The camera's direction from the box center, and the margin kept around the box, in CSS px.
+const VIEW_DIRECTION = [1.1, -1.6, 0.9], FRAME_MARGIN_PX = 14;
 // The line cut: a color apart from the axes, the isosurface and the colormaps.
 const CUT_COLOR = 0xc2185b;
 
@@ -34,6 +41,10 @@ export class View3D {
     this.scene.add(this.labels);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.addEventListener('change', () => this.render());
+    // Until the camera is moved by hand, the box is framed again when the view changes size.
+    this.framed = false;
+    this.controls.addEventListener('start', () => { this.framed = false; });
+    this.axes = [];
     this.slices = new Map();
     this.sliceOpacity = 1;
     this.mesh = null;
@@ -63,7 +74,8 @@ export class View3D {
     const corner = (i) => box.map((r, d) => r[(i >> d) & 1]);
     const points = [];
     for (let i = 0; i < 8; i++) {
-      for (const bit of [1, 2, 4]) if (!(i & bit)) points.push(...corner(i), ...corner(i | bit));
+      // Three edges are drawn as the colored axes below instead: H and L from the low corner, K at high H.
+      for (const bit of [1, 2, 4]) if (!(i & bit) && !AXIS_EDGES.some(([c, b]) => c === i && b === bit)) points.push(...corner(i), ...corner(i | bit));
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
@@ -83,15 +95,25 @@ export class View3D {
     this.radius = Math.max(...Array.from({ length: 8 }, (_, i) => this.toCartesian(corner(i)).distanceTo(center)));
     for (const sprite of [...this.labels.children]) { sprite.material.map.dispose(); sprite.material.dispose(); }
     this.labels.clear();
-    // Label each axis at the middle of its box edge through the low corner,
-    // pushed outward from the box center (like matplotlib's 3-D axes).
-    labels.forEach((text, d) => {
-      const at = box.map((r) => r[0]);
+    for (const axis of this.axes) { this.scene.remove(axis); axis.geometry.dispose(); axis.material.dispose(); }
+    // Each axis is one box edge along it (AXIS_EDGES), as a rod in its hue
+    // (built in Cartesian space, so it stays round under the lattice shear), with its
+    // letter at the middle of the edge, pushed outward from the box center (like
+    // matplotlib's 3-D axes).
+    this.axes = labels.map((text, d) => {
+      const from = corner(AXIS_EDGES[d][0]), to = [...from], at = [...from];
+      to[d] = box[d][1];
       at[d] = (box[d][0] + box[d][1]) / 2;
-      const edge = this.toCartesian(at);
-      const sprite = textSprite(text, this.radius * 0.045, PLANE_COLORS[d]);
-      sprite.position.copy(edge).add(edge.clone().sub(center).normalize().multiplyScalar(this.radius * 0.1));
+      const a = this.toCartesian(from), b = this.toCartesian(to), edge = this.toCartesian(at);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 12), new THREE.MeshBasicMaterial({ color: PLANE_COLORS[d] }));
+      rod.position.copy(a).add(b).multiplyScalar(0.5);
+      rod.scale.set(this.radius * 0.005, a.distanceTo(b), this.radius * 0.005);
+      rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      this.scene.add(rod);
+      const sprite = textSprite(text);
+      sprite.position.copy(edge).add(edge.clone().sub(center).normalize().multiplyScalar(this.radius * 0.07));
       this.labels.add(sprite);
+      return rod;
     });
     if (reframe) this.resetView();
     else this.render();
@@ -105,12 +127,31 @@ export class View3D {
       T[6] * p[0] + T[7] * p[1] + T[8] * p[2]);
   }
 
+  /**
+   * The camera at its starting direction, at the distance where the box and its
+   * axis letters fill the view: the nearest one that keeps every corner and
+   * letter inside it, a margin from its sides.
+   */
   resetView() {
     if (!this.box) return;
     const center = this.toCartesian(this.box.map(([lo, hi]) => (lo + hi) / 2));
-    const distance = this.radius / Math.sin((this.camera.fov / 2) * Math.PI / 180) * 0.8;
+    const dir = new THREE.Vector3(...VIEW_DIRECTION).normalize();
+    // The camera's axes at that direction (z is up).
+    const right = new THREE.Vector3().crossVectors(this.camera.up, dir).normalize(), up = new THREE.Vector3().crossVectors(dir, right);
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, margin = FRAME_MARGIN_PX * labelScale();
+    const half = Math.tan((this.camera.fov / 2) * Math.PI / 180);
+    // The half-angle tangents of the part of the view to fill, down and across.
+    const ty = half * Math.max(0.4, 1 - 2 * margin / h), tx = half * (w / h) * Math.max(0.4, 1 - 2 * margin / w);
+    const corner = (i) => this.toCartesian(this.box.map((r, d) => r[(i >> d) & 1]));
+    const points = [...Array.from({ length: 8 }, (_, i) => corner(i)), ...this.labels.children.map((sprite) => sprite.position)];
+    let distance = 0;
+    for (const point of points) {
+      const q = point.clone().sub(center), along = q.dot(dir);
+      distance = Math.max(distance, along + Math.abs(q.dot(up)) / ty, along + Math.abs(q.dot(right)) / tx);
+    }
+    this.framed = true;
     this.controls.target.copy(center);
-    this.camera.position.copy(center).add(new THREE.Vector3(1.1, -1.6, 0.9).normalize().multiplyScalar(distance));
+    this.camera.position.copy(center).add(dir.multiplyScalar(distance));
     this.camera.near = distance / 100;
     this.camera.far = distance * 10;
     this.camera.updateProjectionMatrix();
@@ -278,18 +319,34 @@ export class View3D {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.render();
+    if (this.framed) this.resetView();
+    else this.render();
+  }
+
+  /** The axis letters at their size on screen, whatever the zoom: a sprite's scale is in world units at its depth. */
+  sizeLabels() {
+    const h = this.canvas.clientHeight;
+    if (!h) return;
+    const forward = this.camera.getWorldDirection(new THREE.Vector3());
+    const perPx = 2 * Math.tan((this.camera.fov / 2) * Math.PI / 180) / h * labelScale();
+    for (const sprite of this.labels.children) {
+      const depth = sprite.position.clone().sub(this.camera.position).dot(forward);
+      const size = Math.max(depth, 0) * perPx * LABEL_BOX_PX;
+      sprite.scale.set(size * sprite.userData.aspect, size, 1);
+    }
   }
 
   render() {
     if (this.pending) return;
     this.pending = requestAnimationFrame(() => {
       this.pending = null;
+      this.sizeLabels();
       this.renderer.render(this.scene, this.camera);
     });
   }
 
   snapshot(callback) {
+    this.sizeLabels();
     this.renderer.render(this.scene, this.camera);
     this.canvas.toBlob(callback);
   }
@@ -304,19 +361,33 @@ function styleSlice(material, opacity) {
   material.needsUpdate = true;
 }
 
-function textSprite(text, height, color) {
+/** The UI scale: 1 rem over 10 CSS px (index.html), so the letters grow with the page's text. */
+const labelScale = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 10 || 1;
+
+/** An axis letter: dark text with a white halo, drawn at the screen's pixel density and sized on screen by sizeLabels(). */
+function textSprite(text) {
+  const k = Math.max(1, Math.ceil((devicePixelRatio || 1) * labelScale())), font = `600 ${LABEL_PX * k}px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif`;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  ctx.font = '600 44px system-ui, sans-serif';
-  canvas.width = Math.ceil(ctx.measureText(text).width) + 16;
-  canvas.height = 60;
-  ctx.font = '600 44px system-ui, sans-serif';
-  ctx.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
+  ctx.font = font;
+  canvas.width = Math.ceil(ctx.measureText(text).width) + 8 * k;
+  canvas.height = LABEL_BOX_PX * k;
+  ctx.font = font;
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 8, 32);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3 * k;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.strokeText(text, canvas.width / 2, canvas.height / 2 + k);
+  ctx.fillStyle = LABEL_INK;
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + k);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
-  sprite.scale.set(height * canvas.width / canvas.height, height, 1);
+  // No mipmaps, and alpha premultiplied, so the clear pixels around the letter do not grey its edge.
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.premultiplyAlpha = true;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, premultipliedAlpha: true }));
+  sprite.userData.aspect = canvas.width / canvas.height;
   return sprite;
 }

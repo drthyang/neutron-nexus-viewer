@@ -46,12 +46,14 @@
   --border-subtle: #eef1f4;
   --text: #121821;
   --text-2: #475467;
-  --text-3: #7b8595;
+  /* Muted text: at least 4.5:1 on every surface and card tint it sits on. */
+  --text-3: #5e6878;
   --accent: #2f74e6;
   --accent-hi: #1f5fd1;
   --accent-soft: rgba(47, 116, 230, 0.1);
   --accent-line: rgba(47, 116, 230, 0.35);
-  --green: #13a36b;
+  /* Green under white text (the mask badge) and as text; the L axis keeps its own hue below. */
+  --green: #0e8055;
   --green-soft: rgba(19, 163, 107, 0.1);
   --green-line: rgba(19, 163, 107, 0.35);
   --amber: #c98a1b;
@@ -59,6 +61,10 @@
   --hue-0: #d98a0b;
   --hue-1: #2f74e6;
   --hue-2: #13a36b;
+  /* The axis hues as text (axis letters, slab labels): the same hues, dark enough to read (4.5:1). */
+  --hue-0-text: #935d00;
+  --hue-1-text: #1f5fd1;
+  --hue-2-text: #0c7a50;
   --radius: 1rem;
   --radius-sm: 0.7rem;
   --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.05);
@@ -155,13 +161,15 @@ input[type=range]::-moz-range-track { background: transparent; }
 .icon-btn { display: inline-grid; place-items: center; width: 2.8rem; height: 2.8rem; padding: 0; border-radius: 0.6rem; border: 1px solid transparent; background: transparent; color: var(--text-3); cursor: pointer; flex: none; }
 .icon-btn:hover { color: var(--text); background: var(--surface-3); }
 .icon-btn.on { color: var(--accent-hi); background: var(--accent-soft); }
-.label { font-size: 1rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.label { font-size: 1.1rem; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+/* Symbols and units in a label keep their case: σ is not Σ, r.l.u. is not R.L.U. */
+.label .sym { text-transform: none; }
 .note { margin: 0; font-size: 1.2rem; line-height: 1.5; color: var(--text-3); }
 .note.warn { color: var(--amber); } .note.error { color: var(--red); } .note.ok { color: var(--green); }
-.hue-0 { color: var(--hue-0); } .hue-1 { color: var(--hue-1); } .hue-2 { color: var(--hue-2); }
+.hue-0 { color: var(--hue-0-text); } .hue-1 { color: var(--hue-1-text); } .hue-2 { color: var(--hue-2-text); }
 .badge {
   display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; height: 2rem; padding: 0 0.6rem; border-radius: 0.5rem;
-  border: 1px solid var(--border-strong); background: var(--surface-2); font-family: var(--font-mono); font-size: 1.05rem; font-weight: 700; color: var(--text-2); flex: none;
+  border: 1px solid var(--border-strong); background: var(--surface-2); font-family: var(--font-mono); font-size: 1.1rem; font-weight: 700; color: var(--text-2); flex: none;
 }
 .badge.hue-0 { background: rgba(217, 138, 11, 0.1); border-color: rgba(217, 138, 11, 0.4); }
 .badge.hue-1 { background: rgba(47, 116, 230, 0.1); border-color: rgba(47, 116, 230, 0.4); }
@@ -185,8 +193,8 @@ button.ds:hover, .ds-b:has(.ds-main:hover) { background: var(--surface-3); }
 .ds-main { display: flex; align-items: center; gap: 0.9rem; min-width: 0; height: 100%; padding: 0 0.6rem 0 1rem; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ds-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ds-name { font-size: 1.25rem; font-weight: 650; line-height: 1.2; }
-.ds-facts { font-family: var(--font-mono); font-size: 1.05rem; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ds-warn { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--amber); color: #fff; font-size: 1.05rem; font-weight: 700; flex: none; cursor: help; }
+.ds-facts { font-family: var(--font-mono); font-size: 1.1rem; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-warn { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--amber); color: #fff; font-size: 1.1rem; font-weight: 700; flex: none; cursor: help; }
 .ds-add { height: 4rem; border-style: dashed; color: var(--text-3); }
 .file-sep { display: grid; place-items: center; width: 2.2rem; flex: none; color: var(--text-3); }
 .split-icon { display: inline-flex; }
@@ -196,11 +204,11 @@ body.comparing-more .ds { max-width: 28rem; }
 .spacer { flex: 1; min-width: 0.8rem; }
 /* File names, shortened by app.js to fit their box. */
 .fname { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ab-tag { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 0.4rem; background: var(--text); color: #fff; font-family: var(--font-mono); font-size: 1.05rem; font-weight: 700; flex: none; }
+.ab-tag { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 0.4rem; background: var(--text); color: #fff; font-family: var(--font-mono); font-size: 1.1rem; font-weight: 700; flex: none; }
 body.comparing #open > .ds-icon { display: none; }
 .status { display: flex; align-items: center; gap: 0.7rem; font-size: 1.15rem; color: var(--text-3); white-space: nowrap; }
 .status-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--text-3); flex: none; }
-.status-dot.ok { background: var(--green); box-shadow: 0 0 0.6rem rgba(19, 163, 107, 0.5); }
+.status-dot.ok { background: #13a36b; box-shadow: 0 0 0.6rem rgba(19, 163, 107, 0.5); }
 .status-dot.busy { background: var(--accent); animation: pulse 1.6s ease-out infinite; }
 .status { font-variant-numeric: tabular-nums; }
 .work-progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent-soft); overflow: hidden; }
@@ -231,19 +239,30 @@ body.panel-collapsed .panel { visibility: hidden; }
 .psec-head .chev { color: var(--text-3); transition: transform 140ms ease; }
 .psec.collapsed .psec-head .chev { transform: rotate(-90deg); }
 .psec.collapsed .psec-body { display: none; }
-.psec-sum { margin-left: auto; min-width: 0; font-family: var(--font-mono); font-size: 1.05rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.psec-sum { margin-left: auto; min-width: 0; font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psec:not(.collapsed) .psec-sum { display: none; }
-.psec-title { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.psec-title { font-size: 1.1rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
 .psec-body { display: flex; flex-direction: column; gap: 1.2rem; padding: 0 1.6rem 1.6rem; }
 .sub { display: flex; flex-direction: column; gap: 1rem; padding: 1.2rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); scroll-margin-top: 1.2rem; }
 .sub.active { border-color: var(--accent-line); background: #f6f9ff; }
 .sub.active.mask-on { border-color: var(--green-line); background: #f4fbf8; }
 .sub-head { display: flex; align-items: center; gap: 0.8rem; }
+/* A card folds to its header, the title and the state badge, by a click on it (app.js, setFolded). */
+.panel .sub-head { margin: -0.4rem; padding: 0.4rem; border-radius: 0.6rem; cursor: pointer; }
+.panel .sub-head .chev { margin: 0 -0.4rem 0 -0.2rem; color: var(--text-3); transition: transform 140ms ease; }
+.panel .sub.folded { padding-top: 0.9rem; padding-bottom: 0.9rem; }
+.panel .sub.folded .sub-head .chev { transform: rotate(-90deg); }
+.panel .sub.folded > :not(.sub-head) { display: none; }
+/* A folded card's header is one line: the chevron, the title (cut with "…" if it must be) and the badge, without the icon. */
+.panel .sub.folded .sub-head > svg:not(.chev) { display: none; }
+.panel .sub.folded .sub-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel .sub.folded .state { flex: none; }
+.sub-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sub-title { font-size: 1.25rem; font-weight: 650; }
 /* What a card does is its title's tooltip. */
 .sub-head[title] .sub-title { cursor: help; }
-.state { margin-left: auto; display: inline-flex; align-items: center; height: 2rem; padding: 0 0.8rem; border-radius: 999px; font-family: var(--font-mono); font-size: 1.05rem; font-weight: 650; background: var(--surface-3); color: var(--text-3); white-space: nowrap; }
-.state.on { background: var(--accent); color: #fff; }
+.state { margin-left: auto; display: inline-flex; align-items: center; height: 2rem; padding: 0 0.8rem; border-radius: 999px; font-family: var(--font-mono); font-size: 1.1rem; font-weight: 650; background: var(--surface-3); color: var(--text-3); white-space: nowrap; }
+.state.on { background: var(--accent-hi); color: #fff; }
 .state.ok { background: var(--green); color: #fff; }
 .state.busy { background: var(--accent-soft); color: var(--accent-hi); }
 .prow { display: grid; grid-template-columns: 7.8rem minmax(0, 1fr); align-items: center; gap: 1rem; }
@@ -321,9 +340,14 @@ body.panel-collapsed .panel { visibility: hidden; }
 .view-head { display: flex; align-items: center; gap: 0.8rem; height: 3.8rem; padding: 0 0.8rem 0 1.2rem; border-bottom: 1px solid var(--border-subtle); flex: none; }
 .view-title { font-size: 1.25rem; font-weight: 650; white-space: nowrap; }
 .view-pos { font-family: var(--font-mono); font-size: 1.15rem; color: var(--text-2); white-space: nowrap; }
-.view-angle { font-family: var(--font-mono); font-size: 1.05rem; color: var(--text-3); padding: 1px 0.6rem; border-radius: 0.5rem; background: var(--surface-2); border: 1px solid var(--border-subtle); white-space: nowrap; }
-.view-caption { flex: 1; min-width: 0; text-align: right; font-family: var(--font-mono); font-size: 1.05rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-angle { font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); padding: 1px 0.6rem; border-radius: 0.5rem; background: var(--surface-2); border: 1px solid var(--border-subtle); white-space: nowrap; }
+.view-caption { flex: 1; min-width: 0; text-align: right; font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+/* Details that do not fit beside the title take a second line (app.js, viewShell), instead of ending in "…". */
+.view-head.two-line { flex-wrap: wrap; height: auto; min-height: 3.8rem; row-gap: 0; padding-bottom: 0.6rem; }
+.view-head.two-line > :not(.view-caption) { margin-top: 0.6rem; }
+.view-head.two-line .view-actions { margin-left: auto; }
+.view-head.two-line .view-caption { order: 9; flex: 1 0 100%; text-align: left; white-space: normal; overflow: visible; line-height: 1.35; }
 .view-actions .icon-btn { width: 2.6rem; height: 2.6rem; }
 .view-body { position: relative; flex: 1; min-height: 0; }
 .view-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -348,19 +372,20 @@ body.panel-collapsed .panel { visibility: hidden; }
 }
 .view-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; min-height: 4.4rem; padding: 0.6rem 1.2rem; border-top: 1px solid var(--border-subtle); background: var(--surface-2); flex: none; }
 .view-foot input.num { width: 6.4rem; height: 2.6rem; flex: none; }
-.view-foot .unit { font-family: var(--font-mono); font-size: 1.05rem; color: var(--text-3); }
-.foot-label { font-family: var(--font-mono); font-size: 1.15rem; font-weight: 700; color: var(--accent); flex: none; }
+.view-foot .unit { font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); }
+.foot-label { font-family: var(--font-mono); font-size: 1.15rem; font-weight: 700; color: var(--accent-text, var(--accent-hi)); flex: none; }
 .foot-sep { width: 1px; height: 1.8rem; background: var(--border); flex: none; }
 .view-foot input.foot-grow { flex: 1 1 0; width: auto; min-width: 6rem; }
 .view-foot input.foot-fixed { flex: none; width: 9rem; }
 .view-foot input.foot-fixed.short { width: 6.4rem; }
-.cut--0 { --accent: var(--hue-0); } .cut--1 { --accent: var(--hue-1); } .cut--2 { --accent: var(--hue-2); }
+/* A slice's footer: sliders in its axis hue, labels in the hue's text form. */
+.cut--0 { --accent: var(--hue-0); --accent-text: var(--hue-0-text); } .cut--1 { --accent: var(--hue-1); --accent-text: var(--hue-1-text); } .cut--2 { --accent: var(--hue-2); --accent-text: var(--hue-2-text); }
 /* The fourth place holds the 3-D view or I(Q), switched from either header; the compact layout shows both. */
 .workspace > .view.off-slot { display: none; }
 .segmented.sm { height: 2.6rem; }
 .segmented.sm button { padding: 0 0.8rem; font-size: 1.15rem; }
 .slot-switch { height: 2.4rem; }
-.slot-switch button { padding: 0 0.7rem; font-family: var(--font-mono); font-size: 1.05rem; font-weight: 700; }
+.slot-switch button { padding: 0 0.7rem; font-family: var(--font-mono); font-size: 1.1rem; font-weight: 700; }
 .view-foot input.pq-bins { flex: none; width: 9.6rem; height: 2.6rem; font-size: 1.15rem; }
 .view-foot input.pq-qmin, .view-foot input.pq-qmax { width: 5rem; }
 .view-foot input.cut-end { flex: none; width: 11rem; height: 2.6rem; font-size: 1.15rem; }
@@ -391,7 +416,7 @@ body.panel-collapsed .panel { visibility: hidden; }
 .pop-body { padding: 1.4rem; display: flex; flex-direction: column; gap: 1.2rem; }
 .field { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
 .method { display: flex; flex-direction: column; gap: 1.2rem; margin-top: 1rem; }
-.method h4 { margin: 0 0 0.3rem; font-size: 1rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-2); }
+.method h4 { margin: 0 0 0.3rem; font-size: 1.1rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-2); }
 .method p { margin: 0; font-size: 1.2rem; line-height: 1.55; color: var(--text-3); }
 .pop-links { display: flex; align-items: center; gap: 1.2rem; font-size: 1.15rem; }
 .pop-links a { color: var(--accent-hi); text-decoration: none; font-weight: 550; }
@@ -417,13 +442,13 @@ body.panel-collapsed .panel { visibility: hidden; }
 .click-group { display: inline-flex; align-items: center; gap: 0.6rem; flex: none; }
 .gh { position: relative; display: inline-flex; }
 .gh-trigger {
-  position: relative; display: inline-grid; place-items: center; width: 1.8rem; height: 1.8rem; padding: 0;
-  font-size: 1.05rem; font-weight: 700; line-height: 1; color: var(--text-3); background: none;
+  position: relative; display: inline-grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0;
+  font-size: 1.25rem; font-weight: 700; line-height: 1; color: var(--text-3); background: none;
   border: 1px solid var(--border-strong); border-radius: 50%; cursor: pointer; transition: color 120ms ease, border-color 120ms ease;
 }
 .gh-trigger:hover, .gh-trigger[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 /* A target larger than the circle. */
-.gh-trigger::before { content: ""; position: absolute; inset: -0.6rem; }
+.gh-trigger::before { content: ""; position: absolute; inset: -0.3rem; }
 /* Until the card has been opened once: a small dot that breathes (and holds still with reduced motion). */
 .gh-new::after {
   content: ""; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%;
@@ -532,6 +557,9 @@ body.panel-collapsed .panel { visibility: hidden; }
   max-width: min(64rem, calc(100vw - 2.4rem)); padding: 0.8rem 0.8rem 0.8rem 1.4rem; border-radius: 1rem; background: #fff5f5; border: 1px solid rgba(214, 69, 69, 0.35);
   box-shadow: var(--shadow-2); color: var(--red); font-size: 1.25rem;
 }
+/* The message, and under it which files open (after a failed open). */
+.toast-text { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+#error-help { color: var(--text-2); }
 body.dragging::after {
   content: "Drop to open"; position: fixed; inset: 1.2rem; z-index: 70; border: 2px dashed var(--accent); border-radius: 1.6rem;
   background: rgba(238, 241, 245, 0.9); display: grid; place-items: center; font-size: 1.8rem; font-weight: 600; color: var(--accent-hi); pointer-events: none;
@@ -593,6 +621,16 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
   .hero-actions { flex-direction: column; align-items: stretch; }
   .hero > .credit > .nobr { display: block; }
   .hero > .credit > .nobr + .sep { display: none; }
+  /* Comparing on a phone: every dataset keeps a compact chip, its letter and the part of its name that
+     differs (app.js, showCompare), without facts or the remove button; the chips scroll when they do not fit. */
+  .datasets { overflow-x: auto; scrollbar-width: none; }
+  /* A chip keeps its width, its letter and short name (up to 12rem), so with three or four the row scrolls. */
+  body.has-others .ds { flex: none; max-width: 12rem; padding: 0 0.8rem 0 0.7rem; gap: 0.6rem; }
+  body.has-others .ds-name { max-width: 7.6rem; }
+  body.has-others .ds-b { padding: 0; }
+  body.has-others .ds-main { padding: 0 0.8rem 0 0.7rem; gap: 0.6rem; }
+  body.has-others :is(.ds-facts, #open > .ds-icon, .ds-b > .icon-btn) { display: none; }
+  body.has-others .ds-warn { margin-right: 0.6rem; }
 }
 /* Phones held sideways: the start page without its icon, so the buttons show without scrolling. */
 @media (max-height: 560px) {
@@ -627,9 +665,9 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
   .switch-track::after { width: 2rem; height: 2rem; }
   .switch input:checked + .switch-track::after { transform: translateX(1.8rem); }
   .switch { min-height: 4rem; }
-  /* The gesture card's "?" and ×: 40 px targets, around a larger circle and the same ×, so its title row keeps to one line. */
-  .gh-trigger { width: 2.4rem; height: 2.4rem; font-size: 1.25rem; }
-  .gh-trigger::before { inset: -0.8rem; }
+  /* The gesture card's "?": a 36 px circle in a 40 px target. Its ×: a 40 px target around the same ×, so its title row keeps to one line. */
+  .gh-trigger { width: 3.6rem; height: 3.6rem; font-size: 1.5rem; }
+  .gh-trigger::before { inset: -0.2rem; }
   .gh-close { position: relative; }
   .gh-close::before { content: ""; position: absolute; inset: -0.9rem; }
 }
@@ -654,7 +692,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     <span id="file-sep" class="file-sep hide-sm" title="Compared: each slice is split along its diagonal" hidden><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M1.75 1.75v12.5h12.5Z" fill="currentColor" opacity="0.3" stroke="none"/><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1"/><path d="M2.25 2.25l11.5 11.5"/></svg></span>
     <!-- Datasets B, C and D: app.js makes a chip from this template for each. -->
     <template id="ds-template">
-      <div class="ds ds-b hide-sm" hidden>
+      <div class="ds ds-b" hidden>
         <button class="ds-main" type="button"><span class="ab-tag"></span><span class="ds-text"><span class="fname ds-name"></span><span class="ds-facts"></span></span></button>
         <span class="ds-warn" hidden>!</span>
         <button class="icon-btn" type="button"><svg width="11" height="11" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
@@ -751,7 +789,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
           </div>
           <div class="pair">
             <label class="field" title="Remove measured voxels within this many voxels of unmeasured ones (detector and coverage edges)"><span class="label">Edge erosion</span><input id="mask-erode" class="num" type="number" min="0" max="10" step="1" value="1"></label>
-            <label class="field" title="Remove voxels more than k sigmas above the median of their symmetry equivalents (sigma: their robust spread, at least their counting error); 0 disables. Needs a Laue class."><span class="label">Outlier cut k·σ</span><input id="mask-k" class="num" type="number" min="0" step="0.5" value="0"></label>
+            <label class="field" title="Remove voxels more than k sigmas above the median of their symmetry equivalents (sigma: their robust spread, at least their counting error); 0 disables. Needs a Laue class."><span class="label">Outlier cut <span class="sym">k·σ</span></span><input id="mask-k" class="num" type="number" min="0" step="0.5" value="0"></label>
           </div>
           <span class="inline"><button id="mask-apply" class="btn btn-primary" type="button" style="flex: 1">Apply mask</button><button id="mask-clear" class="btn btn-ghost" type="button" disabled>Clear</button></span>
           <p id="mask-status" class="note"></p>
@@ -845,7 +883,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
         <input id="vmax" class="num" type="number" step="any" aria-label="vmax" title="High end of the color scale">
         <div id="scale" class="segmented sm" data-value="asinh" role="group" aria-label="Color scale"><button type="button" data-value="asinh" class="on" title="Asinh: nearly linear below the softening value, logarithmic above">asinh</button><button type="button" data-value="linear" title="Linear">lin</button><button type="button" data-value="log" title="Logarithmic">log</button></div>
         <button id="auto" class="btn btn-ghost btn-xs" type="button" title="vmin 0, vmax at the 97th percentile and softening at the median of positive values in the current slices">Auto</button>
-        <button class="icon-btn" type="button" title="More display options: softening, view range, guides, integer grid, cell angles" aria-haspopup="dialog" aria-expanded="false" data-pop="pop-display">
+        <button id="display-options" class="icon-btn" type="button" title="More display options: softening, view range, guides, HKL grid, cell angles" aria-haspopup="dialog" aria-expanded="false" data-pop="pop-display">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5" fill="#fff"/><circle cx="10.5" cy="8" r="1.5" fill="#fff"/><circle cx="7" cy="11.5" r="1.5" fill="#fff"/></svg></button>
       </div>
       <span class="spacer"></span>
@@ -862,7 +900,8 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
   </div>
 </div>
 
-<div id="error" class="toast" role="alert" hidden><span id="error-text"></span>
+<div id="error" class="toast" role="alert" hidden><span class="toast-text"><span id="error-text"></span>
+  <span id="error-help" hidden>Open a Mantid MDHistoWorkspace, a NEBULA3D volume or a 3-D NeXus/HDF5 histogram. <a href="https://github.com/drthyang/neutron-nexus-viewer/blob/main/docs/USER_GUIDE.md#supported-files" target="_blank" rel="noopener noreferrer">Supported files</a></span></span>
   <button id="error-close" class="icon-btn" type="button" title="Dismiss" aria-label="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
 
 <!-- Reduce Rigaku XRD frames (rigaku-ui.js) -->
@@ -901,7 +940,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
         </div>
         <p id="rk-cell-note" class="note"></p></div>
       <div class="rk-grid">
-        <div class="field"><label class="label" for="rk-step">Voxel (r.l.u.)</label><input id="rk-step" class="num" type="number" min="0" step="any" value="0.05"></div>
+        <div class="field"><label class="label" for="rk-step">Voxel <span class="sym">(r.l.u.)</span></label><input id="rk-step" class="num" type="number" min="0" step="any" value="0.05"></div>
         <div class="field"><label class="label" for="rk-nsub">Steps per frame</label><input id="rk-nsub" class="num" type="number" min="1" step="1" value="5" title="Each frame's rotation is split into this many equal steps, sharing its counts"></div>
       </div>
       <div class="field"><span class="label">Normalization</span>
@@ -966,7 +1005,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     <details class="help"><summary>Peak search</summary>
       <div class="ri-steps">
         <div class="field"><label class="label" for="ur-max">Peaks</label><input id="ur-max" class="num" type="number" min="10" step="10" value="500" title="The strongest local maxima are used, up to this many"></div>
-        <div class="field"><label class="label" for="ur-threshold">Threshold k·σ</label><input id="ur-threshold" class="num" type="number" min="0" step="any" value="10" title="Local maxima more than k robust standard deviations (1.4826 × MAD) above the median of the measured voxels"></div>
+        <div class="field"><label class="label" for="ur-threshold">Threshold <span class="sym">k·σ</span></label><input id="ur-threshold" class="num" type="number" min="0" step="any" value="10" title="Local maxima more than k robust standard deviations (1.4826 × MAD) above the median of the measured voxels"></div>
         <div class="field"><label class="label" for="ur-radius">Box (voxels)</label><input id="ur-radius" class="num" type="number" min="2" max="20" step="1" placeholder="auto" title="Half size of the box around each peak, whose surface gives the background and whose inside the centre; empty: 1 + 2 × the peaks' half width"></div>
       </div>
     </details>
@@ -1002,7 +1041,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     <div id="soft-wrap" class="prow" title="Asinh softening: values below it are shown nearly linearly"><label class="plabel" for="soft">Softening</label><input id="soft" class="num" type="number" min="0" step="any"></div>
     <div class="prow" title="Show ± this many r.l.u. around the origin; empty for the full range"><label class="plabel" for="limit">View ±</label><input id="limit" class="num" type="number" min="0" step="any" placeholder="full range"></div>
     <label class="switch"><input id="guides" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Guides where the other slices cut</span></label>
-    <label class="switch" title="Lines at whole-number values of each slice's axes: integer H, K and L on r.l.u. axes"><input id="grid" type="checkbox"><span class="switch-track"></span><span class="switch-label">Integer grid</span></label>
+    <label id="grid-wrap" class="switch" title="Lines at integer values of each slice's axes, in r.l.u."><input id="grid" type="checkbox"><span class="switch-track"></span><span id="grid-label" class="switch-label">HKL grid</span></label>
     <label id="angles-wrap" class="switch" title="Snap direct-cell angles within 1° of 60°, 90° or 120°"><input id="angles" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Nominal cell angles (60/90/120°)</span></label>
   </div>
 </div>
