@@ -364,9 +364,9 @@ function styleSlice(material, opacity) {
 /** The UI scale: 1 rem over 10 CSS px (index.html), so the letters grow with the page's text. */
 const labelScale = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 10 || 1;
 
-/** An axis letter: dark text with a white halo, drawn at 4× for sharpness and sized on screen by sizeLabels(). */
+/** An axis letter: dark text with a white halo, drawn at the screen's pixel density and sized on screen by sizeLabels(). */
 function textSprite(text) {
-  const k = 4, font = `600 ${LABEL_PX * k}px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif`;
+  const k = Math.max(1, Math.ceil((devicePixelRatio || 1) * labelScale())), font = `600 ${LABEL_PX * k}px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif`;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   ctx.font = font;
@@ -383,7 +383,11 @@ function textSprite(text) {
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + k);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+  // No mipmaps, and alpha premultiplied, so the clear pixels around the letter do not grey its edge.
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.premultiplyAlpha = true;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, premultipliedAlpha: true }));
   sprite.userData.aspect = canvas.width / canvas.height;
   return sprite;
 }
