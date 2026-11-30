@@ -49,8 +49,9 @@ CI runs the same tests on every push (`.github/workflows/test.yml`).
 | `js/rigaku-pool.js` | The pool that drives those workers and returns their replies in task order |
 | `js/rigaku-ui.js` | The *Reduce Rigaku XRD* dialog |
 | `js/scale.js` | The color scale (asinh, linear, log), colorbar and axis ticks, shared by the views and the figure (pure functions) |
-| `js/figure.js` | The figure export: journal widths, the colorbar's ticks under each scale, the SVG layout in pt at a width in mm, and the PNG's dpi (pure functions) |
-| `js/figure-ui.js` | The *Figure* dialog: options, preview, and the PNG drawn from the SVG at 600 dpi |
+| `js/figure.js` | The figure for publication: journal widths, the layout of a region on a page in mm as a display list in pt (axes, ticks, text, the HKL grid, the colorbar right or on top with its ticks under each scale and its colours entry for entry with the image), the slice's raster at a dpi (nearest neighbour from the bins), the SVG, and the PNG's dpi (pure functions) |
+| `js/figure-pdf.js` | The same display list as a PDF with pdf-lib: the page in pt, the fonts embedded, the slice an image not to be interpolated |
+| `js/production-ui.js` | The *Production* tab: the preview, the settings (kept for the session), the SVG and PNG made ahead of the click, and the PDF with its tools and fonts loaded from jsDelivr on the first *Prepare PDF* |
 | `js/view3d.js` | three.js scene, loaded when the 3-D view opens |
 | `js/colormaps.js` | Colormap lookup tables (generated) |
 | `agent/` | The agent tools and the MCP server (Node only, not loaded by the page): `index.js` is the registry, `workspace.js` holds the open volumes, `tools/` the tools, `png.js` draws slices for a model, `server.js` and `main.js` serve them on stdio. See [AGENT.md](AGENT.md) |
@@ -72,7 +73,7 @@ python3 -m http.server 8000 &
 node tools/make_screenshot.mjs http://localhost:8000/?demo docs/screenshot.png
 ```
 
-`tools/check_figure.mjs` checks the figure export in a browser: it opens the example, exports the HK slice under each color scale and checks the colorbar's end labels against the view's vmin and vmax, the SVG's width in mm and the PNG's 600 dpi, then the compared datasets with own ranges on a phone-sized page. It needs Playwright, which is not a dependency here (`npm i --no-save playwright && npx playwright install`, or `PLAYWRIGHT` pointing at an installed `playwright-core`):
+`tools/check_figure.mjs` checks the Production tab in a browser: it opens the example, opens the HK slice from its Figure button, sets the region to H, K −10 to 10, and under each color scale checks the exported SVG (the region as typed, the colorbar's ends against the view's vmin and vmax, the width in mm, 7 pt text and 0.5 pt lines, the raster's pixels against the plot area × 1200 dpi), then the PNG's 1200 dpi, the PDF's page size and embedded fonts (fetched from jsDelivr), the colorbar on top, and on a phone-sized page the settings under the preview and the compared datasets with own ranges. It needs Playwright, which is not a dependency here (`npm i --no-save playwright && npx playwright install`, or `PLAYWRIGHT` pointing at an installed `playwright-core`):
 
 ```bash
 python3 -m http.server 8000 &
@@ -83,8 +84,9 @@ node tools/check_figure.mjs http://localhost:8000/ figure-check webkit   # or ch
 
 - [h5wasm](https://github.com/usnistgov/h5wasm) (NIST) reads HDF5 in the worker. It is loaded from jsDelivr at the version pinned in `js/worker.js`, which must match `package.json`, where the tests use it.
 - [three.js](https://threejs.org) renders the 3-D view. It is loaded from jsDelivr through the import map in `index.html`.
+- [pdf-lib](https://pdf-lib.js.org) 1.17.1 and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) 1.1.1 (MIT) write the Production tab's PDF, with the fonts [Arimo](https://github.com/googlefonts/arimo) and [Tinos](https://github.com/googlefonts/tinos) (Regular and Bold, from `@expo-google-fonts/arimo` 0.4.3 and `@expo-google-fonts/tinos` 0.4.2) embedded in it. Arimo is © 2020 The Arimo Project Authors and Tinos © The Tinos Project Authors, both under the [SIL Open Font License 1.1](https://openfontlicense.org), which allows embedding them in documents. They are loaded from jsDelivr only on the first *Prepare PDF*, with their SRI hashes checked (`js/production-ui.js`); the versions must match `package.json`, where the tests use them. pdf-lib 1.17.1's font subsets of these fonts are malformed (the text renders blank), so the fonts are embedded whole.
 
-No other runtime dependencies for the page. The agent tools (`agent/`, Node only) also use h5wasm from `package.json` and the [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [zod](https://zod.dev) from npm. The file never leaves the browser; only these two libraries are fetched from the CDN.
+No other runtime dependencies for the page. The agent tools (`agent/`, Node only) also use h5wasm from `package.json` and the [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [zod](https://zod.dev) from npm. The file never leaves the browser; only these libraries (and the PDF fonts) are fetched from the CDN.
 
 ## Deployment
 

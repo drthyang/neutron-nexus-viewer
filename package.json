@@ -9,8 +9,12 @@
     "mcp": "node agent/main.js"
   },
   "dependencies": {
+    "@expo-google-fonts/arimo": "0.4.3",
+    "@expo-google-fonts/tinos": "0.4.2",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@pdf-lib/fontkit": "1.1.1",
     "h5wasm": "0.10.3",
+    "pdf-lib": "1.17.1",
     "zod": "^4.6.5"
   },
   "engines": {

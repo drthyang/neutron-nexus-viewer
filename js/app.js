@@ -2,7 +2,7 @@ import { COLORMAPS } from './colormaps.js';
 import { cutAxis, cutBand, cutCrossing, cutEdges } from './cut.js';
 import { exportPlan } from './export.js';
 import { quantityLabel } from './figure.js';
-import { setupFigure } from './figure-ui.js';
+import { setupProduction } from './production-ui.js';
 import { colorTicks, fmtValue, niceStep, niceTicks, scaler } from './scale.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
 import { distinctParts, nameStart } from './names.js';
@@ -860,7 +860,7 @@ function setupViewer() {
     shell.q('.view-pos').insertAdjacentHTML('beforebegin', '<span class="view-angle" hidden></span>');
     shell.actions.innerHTML = `
       <button type="button" class="btn btn-ghost btn-xs zoom-reset" hidden title="${RESET_ZOOM_TITLE}">Reset zoom</button>
-      <button type="button" class="icon-btn figure" title="Figure for publication: SVG and 600 dpi PNG at a journal's column width, with a colorbar" aria-haspopup="dialog">${ICONS.figure}</button>
+      <button type="button" class="icon-btn figure" title="Figure for publication: open this slice in the Production tab">${ICONS.figure}</button>
       <button type="button" class="icon-btn save" title="Save PNG">${ICONS.save}</button>`;
     shell.actions.append(shell.focusBtn, shell.maxBtn);
     shell.q('.view-body').innerHTML = `<canvas class="plot" role="img"></canvas><span class="overlay-chip" hidden></span>${zoomHint}`;
@@ -952,7 +952,7 @@ function setupViewer() {
     p.zoomReset.onclick = () => setZoom(p, null);
     wireZoom(p.canvas, q('.zoom-hint'), sliceZoom(p));
     q('.save').onclick = () => savePNG(p);
-    q('.figure').onclick = () => figureUI.open(p);
+    q('.figure').onclick = () => production.open(p.key);
     resized.observe(p.canvas);
     panels.push(p);
   }
@@ -1992,6 +1992,7 @@ function redraw() {
   paintColorbar();
   updateStates();
   update3D();
+  production.refresh();
 }
 
 // ---- Interaction -----------------------------------------------------------------
@@ -2098,39 +2099,30 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-// ---- Figure for publication ----------------------------------------------------------
+// ---- Figure for publication (the Production tab) ------------------------------------
 
 /**
- * A layer's colored image as a PNG data URL, enlarged by whole pixels (nearest
- * neighbour) to about 2000 px, so the voxels stay sharp however the SVG or its PNG is drawn.
+ * The slice `key` as a figure (figure.js's spec without the tab's choices), as the
+ * view shows it: the datasets shown and their parts of `region` ({ u, v }, the
+ * view's window when null), the color scale (one, or each dataset's own range),
+ * the HKL grid, and the bins for the raster; no guides or cut overlay.
  */
-function figureImage(canvas) {
-  const k = Math.max(1, Math.min(16, Math.floor(2048 / Math.max(canvas.width, canvas.height))));
-  const big = document.createElement('canvas');
-  big.width = canvas.width * k;
-  big.height = canvas.height * k;
-  const c = big.getContext('2d');
-  c.imageSmoothingEnabled = false;
-  c.drawImage(canvas, 0, 0, big.width, big.height);
-  return big.toDataURL('image/png');
-}
-
-/**
- * Panel p as a figure (figure.js's spec), as the view shows it: its window, the
- * datasets shown and their parts, the color scale (one, or each dataset's own
- * range), the HKL grid; no guides or cut overlay.
- */
-function figureBase(p) {
-  if (!p.data || !settings) return null;
+function productionBase(key, region = null) {
+  const p = panels.find((q) => q.key === key);
+  if (!p?.data || !settings) return null;
   const s = settings, X = meta.dims[p.x], Y = meta.dims[p.y], F = meta.dims[p.fixed];
-  const g = geometry(p), [u0, u1] = p.zoom?.u ?? viewRange(X, s.limit), [v0, v1] = p.zoom?.v ?? viewRange(Y, s.limit);
+  const g = geometry(p), view = { u: p.zoom?.u ?? viewRange(X, s.limit), v: p.zoom?.v ?? viewRange(Y, s.limit) };
+  const [u0, u1] = region?.u ?? view.u, [v0, v1] = region?.v ?? view.v;
   const shown = compareShown(), split = splitLayout(u0, u1, v0, v1);
-  const images = [];
+  const layers = [];
   for (const [k, part] of split.parts) {
-    const layer = layerOf(p, k), dims = k ? slots[k - 1].meta.dims : meta.dims;
+    const layer = layerOf(p, k), dims = k ? slots[k - 1].meta.dims : meta.dims, r = colorsOf(s, k);
     if (!layer.data) continue;
     const ex = dims[p.x].edges, ey = dims[p.y].edges;
-    images.push({ href: figureImage(layerImage(layer, colorsOf(s, k))), cols: layer.data.cols, rows: layer.data.rows, x: [ex[0], ex.at(-1)], y: [ey[0], ey.at(-1)], clip: part });
+    layers.push({
+      values: layer.data.values, rows: layer.data.rows, cols: layer.data.cols, x: [ex[0], ex.at(-1)], y: [ey[0], ey.at(-1)],
+      clip: split.parts.length > 1 ? part : null, scale: { scale: s.scale, min: r.min, max: r.max, soft: r.soft }, lut: LUTS[s.cmap],
+    });
   }
   const bars = (s.ranges ? split.parts.map(([k]) => k) : [0]).map((k) => {
     const r = colorsOf(s, k);
@@ -2140,8 +2132,8 @@ function figureBase(p) {
   const files = split.parts.map(([k]) => `${LETTERS[k]} ${k ? slots[k - 1].name : sourceName}`);
   const scaleText = bars.map((b) => `${b.letter ? `${b.letter}: ` : ''}${s.scale}, vmin ${b.scale.min}, vmax ${b.scale.max}${s.scale === 'asinh' ? `, softening ${b.scale.soft}` : ''}`).join('; ');
   return {
-    plot: { lx: g.lx, ly: g.ly, cos: g.cos, equal: g.equal, u: [u0, u1], v: [v0, v1] },
-    xLabel: withUnits(X), yLabel: withUnits(Y), images, missing: MISSING,
+    plot: { lx: g.lx, ly: g.ly, cos: g.cos, equal: g.equal, u: [u0, u1], v: [v0, v1] }, view,
+    axes: { x: withUnits(X), y: withUnits(Y) }, xLabel: withUnits(X), yLabel: withUnits(Y), layers, missing: MISSING,
     splitLines: split.lines, tags: shown ? split.parts.map(([k, , corner]) => ({ letter: LETTERS[k], corner })) : [], bars,
     defaultTitle: `${F.label} = ${fmt(d.center)}`,
     defaultLabel: quantityLabel(meta.quantity, meta.signed),
@@ -2150,7 +2142,19 @@ function figureBase(p) {
     description: `NeXus Viewer figure. ${shown ? files.join(', ') : sourceName}. ${F.label} = ${fmt(d.center)}, slab ${fmt(d.slab[0])} to ${fmt(d.slab[1])}${symmetryNote(d)}${mask ? ` · mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : ''}. Color scale ${scaleText}; colormap ${s.cmap}.`,
   };
 }
-const figureUI = setupFigure({ base: figureBase, download });
+const production = setupProduction({
+  panels: () => panels.map((p) => {
+    const X = meta.dims[p.x], Y = meta.dims[p.y], F = meta.dims[p.fixed];
+    return { key: p.key, label: `${escapeHTML(X.label)}–${escapeHTML(Y.label)}`, title: `The ${escapeHTML(X.label)}–${escapeHTML(Y.label)} slice (fixed ${escapeHTML(F.label)})` };
+  }),
+  base: productionBase,
+  download,
+  setMode(on) {
+    document.body.classList.toggle('production-mode', on);
+    // The views were hidden: draw them at their size again.
+    if (!on) requestAnimationFrame(() => redraw());
+  },
+});
 
 // ---- Symmetry --------------------------------------------------------------------------
 

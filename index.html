@@ -513,20 +513,41 @@ body.panel-collapsed .panel { visibility: hidden; }
 .rk-bad { color: var(--red); }
 .rk-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; }
 .rk-foot { display: flex; justify-content: flex-end; gap: 0.8rem; padding: 1.2rem 1.4rem; border-top: 1px solid var(--border); }
-/* ---- Figure dialog (same frame as the Rigaku one) ------------------------------------ */
-.fig-dialog .pop-body { gap: 1.2rem; }
-.fig-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.4rem; }
-.fig-grid .wide { grid-column: 1 / -1; }
-.fig-grid select, .fig-grid input[type=text], .fig-grid .num { width: 100%; }
-.fig-preview { display: flex; align-items: center; justify-content: center; min-height: 12rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  /* A checkerboard shows a transparent background. */
-  background: repeating-conic-gradient(#eef1f5 0% 25%, #ffffff 0% 50%) 0 0 / 1.6rem 1.6rem; }
-.fig-preview img { display: block; max-width: 100%; max-height: 42vh; height: auto; box-shadow: 0 0 0 1px var(--border); }
-.fig-dialog .rk-foot { flex-wrap: wrap; }
-@media (max-width: 560px) {
-  .fig-grid { grid-template-columns: minmax(0, 1fr); }
-  .fig-dialog .rk-foot > .btn { flex: 1; }
-  .fig-preview img { max-height: 32vh; }
+/* ---- Production tab: a figure for publication, its preview beside its settings ---------- */
+.mode-tabs button { min-width: 7.6rem; }
+#production { display: none; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 34rem; }
+body.production-mode #production { display: grid; }
+body.production-mode :is(#workspace, .click-group, #layout) { display: none !important; }
+.pr-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.3rem 1rem 1rem 1.2rem; gap: 0.8rem; }
+.pr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.pr-bar .pr-size { margin-left: auto; font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); }
+.pr-zoom-pct { min-width: 4.4rem; font-family: var(--font-mono); font-size: 1.1rem; color: var(--text-3); text-align: right; }
+/* The paper on a grey desk; a checkerboard shows a transparent background. */
+.pr-stage { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 1.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-3); }
+.pr-stage img { display: block; max-width: none; background: #ffffff; box-shadow: 0 0.2rem 1.2rem rgba(16, 24, 40, 0.18), 0 0 0 1px var(--border); }
+.pr-stage img.transparent { background: repeating-conic-gradient(#eef1f5 0% 25%, #ffffff 0% 50%) 0 0 / 1.6rem 1.6rem; }
+.pr-settings { min-height: 0; overflow-y: auto; border-left: 1px solid var(--border); background: var(--surface); padding: 0.4rem 1.6rem 1.6rem; }
+.pr-group { display: flex; flex-direction: column; gap: 0.9rem; padding: 1.2rem 0; border-bottom: 1px solid var(--border); }
+.pr-group:last-child { border-bottom: 0; }
+.pr-group > .label { color: var(--text-2); }
+.pr-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem 1rem; align-items: end; }
+.pr-row.three { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); }
+.pr-settings select, .pr-settings input[type=text], .pr-settings .num { width: 100%; }
+.pr-unit-num { display: flex; align-items: center; gap: 0.5rem; }
+.pr-unit-num .num { flex: 1; min-width: 0; }
+.pr-unit-num span { font-size: 1.15rem; color: var(--text-3); }
+.pr-region { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.6rem 0.6rem; }
+.pr-region .axis { font-size: 1.2rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+.pr-region .to { font-size: 1.15rem; color: var(--text-3); }
+.pr-export { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.pr-export .btn { flex: 1; }
+/* Narrow screens: the preview, then its settings under it. */
+@media (max-width: 1000px) {
+  #production { grid-template-columns: minmax(0, 1fr); }
+  .pr-main { padding: 0 1rem; }
+  .pr-stage { flex: none; height: clamp(28rem, 62dvh, 52rem); }
+  .pr-settings { border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
+}
 }
 
 /* ---- Reindex dialog (same frame as the Rigaku one) ------------------------------------ */
@@ -855,6 +876,10 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
       <button id="panel-toggle" class="icon-btn" type="button" title="Hide the control panel" aria-pressed="true">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M6 2.5v11"/></svg>
       </button>
+      <div id="mode-tabs" class="segmented mode-tabs" data-value="views" role="tablist" aria-label="Mode">
+        <button type="button" role="tab" data-value="views" class="on" title="The slices, the 3-D view, I(Q) and line cuts">Views</button>
+        <button type="button" role="tab" data-value="production" title="A slice as a figure for publication: region, size, fonts, colorbar, SVG, PDF and PNG">Production</button>
+      </div>
       <div class="click-group">
         <div id="click-mode" class="segmented accent" data-value="navigate" role="group" aria-label="Clicking a slice">
           <button type="button" data-value="navigate" class="on" title="Navigate: hover reads values; a click or drag moves the other two slices">
@@ -913,6 +938,78 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
       </div>
     </div>
     <section id="workspace" class="workspace quad"></section>
+    <!-- The Production tab (production-ui.js, figure.js, figure-pdf.js): the figure's preview beside its settings -->
+    <section id="production" aria-label="Production: a figure for publication">
+      <div class="pr-main">
+        <div class="pr-bar">
+          <div id="pr-slice" class="segmented sm" role="tablist" aria-label="Slice"></div>
+          <div id="pr-zoom" class="segmented sm" data-value="fit" role="group" aria-label="Preview zoom"><button type="button" data-value="fit" class="on" title="The whole page in the preview">Fit</button><button type="button" data-value="actual" title="Paper size: 1 mm on the page is 1 mm on a screen at 96 px per inch">Actual size</button></div>
+          <span id="pr-zoom-pct" class="pr-zoom-pct"></span>
+          <span id="pr-size" class="pr-size"></span>
+        </div>
+        <div id="pr-stage" class="pr-stage"><img id="pr-paper" alt="Preview of the figure"></div>
+      </div>
+      <aside class="pr-settings" aria-label="Figure settings">
+        <div class="pr-group">
+          <span class="label">Region</span>
+          <div class="pr-region">
+            <span id="pr-u-name" class="axis">H</span><input id="pr-u0" class="num" type="number" step="any" aria-label="Minimum of the horizontal axis"><span class="to">to</span><input id="pr-u1" class="num" type="number" step="any" aria-label="Maximum of the horizontal axis">
+            <span id="pr-v-name" class="axis">K</span><input id="pr-v0" class="num" type="number" step="any" aria-label="Minimum of the vertical axis"><span class="to">to</span><input id="pr-v1" class="num" type="number" step="any" aria-label="Maximum of the vertical axis">
+          </div>
+          <div class="inline"><button id="pr-region-view" class="btn btn-ghost btn-xs" type="button" title="Set the region to the slice's view as it is now">Use current view</button></div>
+          <p id="pr-note" class="note" hidden></p>
+        </div>
+        <div class="pr-group">
+          <span class="label">Canvas</span>
+          <label class="field"><span class="label">Journal width</span><select id="pr-journal"></select></label>
+          <div class="pr-row three">
+            <label class="field"><span class="label">Width</span><span class="pr-unit-num"><input id="pr-width" class="num" type="number" min="0" step="0.1"><span id="pr-width-unit">cm</span></span></label>
+            <label class="field"><span class="label">Height</span><span class="pr-unit-num"><input id="pr-height" class="num" type="number" min="0" step="0.1"><span id="pr-height-unit">cm</span></span></label>
+            <label class="field"><span class="label">Unit</span><select id="pr-unit"><option value="cm">cm</option><option value="in">in</option></select></label>
+          </div>
+          <label class="switch" title="The height that keeps the plane's metric (a hexagonal cell keeps its 60°); a fixed height centres the plot, never stretched"><input id="pr-auto-h" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Height from the aspect</span></label>
+        </div>
+        <div class="pr-group">
+          <span class="label">Text and lines</span>
+          <label class="field"><span class="label">Font</span><select id="pr-family"></select></label>
+          <div class="pr-row">
+            <label class="field" title="4 to 12 pt"><span class="label">Font size (pt)</span><input id="pr-font" class="num" type="number" min="4" max="12" step="0.5" value="7"></label>
+            <label class="field" title="Every line: frame, ticks, HKL grid, colorbar (0.25 to 2 pt)"><span class="label">Lines (pt)</span><input id="pr-line" class="num" type="number" min="0.25" max="2" step="0.05" value="0.5"></label>
+          </div>
+        </div>
+        <div class="pr-group">
+          <span class="label">Colorbar</span>
+          <div id="pr-cbar-pos" class="segmented fill sm" data-value="right" role="group" aria-label="Colorbar position"><button type="button" data-value="right" class="on">Right</button><button type="button" data-value="top">Top</button></div>
+          <label class="field" title="The plotted quantity and its units"><span class="label">Label</span><input id="pr-cbar-label" type="text" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="pr-group">
+          <span class="label">Raster</span>
+          <div class="pr-row">
+            <label class="field"><span class="label">Resolution</span><select id="pr-dpi"></select></label>
+            <label class="field" hidden><span class="label">Custom (dpi)</span><input id="pr-dpi-custom" class="num" type="number" min="72" max="4800" step="1"></label>
+          </div>
+          <p id="pr-raster-note" class="note"></p>
+          <p id="pr-dpi-note" class="note warn" hidden></p>
+        </div>
+        <div class="pr-group">
+          <span class="label">Options</span>
+          <label class="switch"><input id="pr-grid" type="checkbox"><span class="switch-track"></span><span id="pr-grid-label" class="switch-label">HKL grid</span></label>
+          <div class="field"><label class="switch"><input id="pr-title-on" type="checkbox"><span class="switch-track"></span><span class="switch-label">Title</span></label>
+            <input id="pr-title-text" type="text" autocomplete="off" spellcheck="false" aria-label="Title text" hidden></div>
+          <div class="field"><span class="label">Background</span>
+            <div id="pr-bg" class="segmented fill sm" role="group" aria-label="Background" data-value="white"><button type="button" class="on" data-value="white">White</button><button type="button" data-value="transparent">Transparent</button></div></div>
+        </div>
+        <div class="pr-group">
+          <span class="label">Export</span>
+          <div class="pr-export">
+            <button id="pr-svg" class="btn btn-ghost" type="button" title="Vector SVG with live text; the slice is a raster inside it" disabled>Save SVG</button>
+            <button id="pr-pdf" class="btn btn-ghost" type="button" title="Vector PDF with its fonts embedded (Arimo or Tinos, loaded the first time); the slice is a raster inside it">Prepare PDF</button>
+            <button id="pr-png" class="btn btn-primary" type="button" title="The whole figure at the chosen dpi" disabled>Save PNG</button>
+          </div>
+          <p id="pr-file-note" class="note" hidden></p>
+        </div>
+      </aside>
+    </section>
   </div>
 </div>
 
@@ -1034,29 +1131,6 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     </div>
   </div>
   <div class="rk-foot"><button id="ur-cancel" class="btn btn-ghost" type="button">Close</button><button id="ur-run" class="btn btn-primary" type="button">Find peaks and refine</button></div>
-</dialog>
-
-<!-- A slice as a figure for publication (figure-ui.js, figure.js) -->
-<dialog id="figure" class="rk-dialog fig-dialog" aria-labelledby="fig-title">
-  <div class="pop-head"><span id="fig-title" class="pop-title">Figure</span>
-    <button id="fig-close" class="icon-btn" type="button" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
-  <div class="pop-body">
-    <div class="fig-preview"><img id="fig-preview" alt="Preview of the figure"></div>
-    <p id="fig-size" class="note"></p>
-    <div class="fig-grid">
-      <label class="field"><span class="label">Size</span><select id="fig-journal"></select></label>
-      <label id="fig-custom-wrap" class="field" hidden><span class="label">Width (mm)</span><input id="fig-width" class="num" type="number" min="30" max="250" step="1" value="89"></label>
-      <label class="field" title="Lettering size on the page: 7 pt suits most journals (5 to 8 pt)"><span class="label">Lettering (pt)</span><input id="fig-font" class="num" type="number" min="5" max="8" step="0.5" value="7"></label>
-      <div class="field"><span class="label">Background</span>
-        <div id="fig-bg" class="segmented fill sm" role="group" aria-label="Background" data-value="white"><button type="button" class="on" data-value="white">White</button><button type="button" data-value="transparent">Transparent</button></div></div>
-      <label class="field wide" title="The colorbar's label: the plotted quantity and its units"><span class="label">Colorbar label</span><input id="fig-cbar-label" type="text" autocomplete="off" spellcheck="false"></label>
-      <div class="field wide"><label class="switch"><input id="fig-title-on" type="checkbox"><span class="switch-track"></span><span class="switch-label">Title</span></label>
-        <input id="fig-title-text" type="text" autocomplete="off" spellcheck="false" aria-label="Title text" hidden></div>
-      <label id="fig-grid-wrap" class="switch wide"><input id="fig-grid" type="checkbox"><span class="switch-track"></span><span id="fig-grid-label" class="switch-label">HKL grid</span></label>
-    </div>
-    <p id="fig-note" class="note" hidden></p>
-  </div>
-  <div class="rk-foot"><button id="fig-cancel" class="btn btn-ghost" type="button">Close</button><button id="fig-svg" class="btn btn-ghost" type="button" title="Vector SVG with live text; the intensity image stays a raster inside it">Save SVG</button><button id="fig-png" class="btn btn-primary" type="button">Save PNG</button></div>
 </dialog>
 
 <!-- Popovers, positioned under their trigger buttons by app.js -->

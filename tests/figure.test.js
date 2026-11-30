@@ -3,17 +3,23 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import {
-  colorbarTicks, figureSVG, FONT_PT, JOURNALS, MIN_LINE_PT, numberRuns, numberText, pngSize, PT_PER_MM, quantityLabel, withPngDpi,
+  colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, figureSVG, FONT_PT, JOURNALS, layoutFigure, LINE_PT, numberRuns, numberText,
+  pngSize, PT_PER_MM, quantityLabel, rasterize, rasterSize, toUV, withPngDpi,
 } from '../js/figure.js';
 import { scaler } from '../js/scale.js';
 
 const LUT = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
 const labelled = (ticks) => ticks.filter((k) => k.runs);
+const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 
-test('journal widths are the ones MOTIF offers', () => {
+test('defaults: 0.5 pt lines, 7 pt text, 1200 dpi; journal widths as MOTIF offers them', () => {
+  assert.equal(LINE_PT.initial, 0.5);
+  assert.equal(FONT_PT.initial, 7);
+  assert.equal(DPI.initial, 1200);
+  assert.deepEqual([FONT_PT.min, FONT_PT.max, LINE_PT.min, LINE_PT.max], [4, 12, 0.25, 2]);
+  assert.deepEqual(DPI.choices, [300, 600, 1200, 2400]);
   const mm = Object.fromEntries(JOURNALS.map((j) => [j.id, j.mm]));
   assert.deepEqual(mm, { 'nature-1': 89, 'nature-2': 183, 'science-1': 57, 'science-2': 121, 'science-3': 184, 'aps-1': 86, 'aps-2': 178 });
-  assert.deepEqual([FONT_PT.min, FONT_PT.initial, FONT_PT.max], [5, 7, 8]);
 });
 
 test('numbers: plain in the middle, m × 10ⁿ at the extremes, a true minus sign', () => {
@@ -64,6 +70,28 @@ test('colorbar ticks, asinh: 0 and ±10ⁿ at asinh positions; crowded labels dr
   assert.ok(l[0].end && l.at(-1).end);
 });
 
+test('colorbar ticks along a horizontal bar: labels kept apart by their widths', () => {
+  const s = { scale: 'linear', min: 0, max: 1000, soft: 1 };
+  const wide = (runs) => 40 * runs.length; // every label 40 pt wide
+  const l = labelled(colorbarTicks(s, 100, 7, wide));
+  for (let i = 1; i < l.length; i++) assert.ok((l[i].t - l[i - 1].t) * 100 >= 40 - 1e-9);
+  assert.ok(l[0].end && l.at(-1).end);
+});
+
+test('colorbar bands: each LUT entry covers exactly the values the image gives it', () => {
+  // A LUT with every entry distinct, and one with repeats (merged into one band).
+  const bands = colorbarBands(LUT);
+  assert.equal(bands.length, 256);
+  assert.equal(bands[0].t, 0);
+  const bandAt = (t) => bands.filter((b) => b.t <= t).at(-1);
+  for (let i = 0; i <= 2000; i++) {
+    const t = i / 2000, j = Math.round(t * 255);
+    assert.deepEqual(bandAt(t).rgb, [LUT[3 * j], LUT[3 * j + 1], LUT[3 * j + 2]], `t = ${t}`);
+  }
+  const steps = Uint8Array.from({ length: 768 }, (_, i) => (Math.floor(i / 3) < 128 ? 0 : 255));
+  assert.deepEqual(colorbarBands(steps).map((b) => b.t), [0, 127.5 / 255]);
+});
+
 test('the colorbar label: the file quantity and units, else Intensity (arb. units)', () => {
   assert.equal(quantityLabel(null), 'Intensity (arb. units)');
   assert.equal(quantityLabel(null, true), '3D-ΔPDF (arb. units)');
@@ -71,82 +99,226 @@ test('the colorbar label: the file quantity and units, else Intensity (arb. unit
   assert.equal(quantityLabel({ name: 'Intensity', units: '' }), 'Intensity (arb. units)');
 });
 
-/** A spec as app.js builds it: an HK plane of a hexagonal crystal (γ* = 60°). */
+/** A spec as app.js builds it: an HK plane of a hexagonal crystal (γ* = 60°), region H, K −10 to 10. */
 function spec(over = {}) {
   return {
-    widthMm: 89, fontPt: 7, background: 'white', title: '', colorbarLabel: 'Intensity (arb. units)',
-    plot: { lx: 1.2, ly: 1.2, cos: 0.5, equal: true, u: [-3, 3], v: [-3, 3] },
+    widthMm: 89, heightMm: null, font: 'sans', background: 'white', title: '', colorbarLabel: 'Intensity (arb. units)', colorbarPosition: 'right',
+    plot: { lx: 1.2, ly: 1.2, cos: 0.5, equal: true, u: [-10, 10], v: [-10, 10] },
     xLabel: 'H (r.l.u.)', yLabel: 'K (r.l.u.)',
-    images: [{ href: 'data:image/png;base64,AAAA', cols: 60, rows: 60, x: [-3, 3], y: [-3, 3], clip: [[-3, -3], [3, -3], [3, 3], [-3, 3]] }],
     grid: { show: true, name: 'HKL grid' }, splitLines: [], tags: [],
     bars: [{ scale: { scale: 'asinh', min: 0, max: 120, soft: 3 }, lut: LUT, letter: '' }],
     description: 'test', ...over,
   };
 }
-
+const RASTER = { href: 'data:image/png;base64,AAAA', width: 10, height: 10, dpi: 1200 };
 const attr = (svg, el, name) => svg.match(new RegExp(`<${el}[^>]*\\s${name}="([^"]*)"`))?.[1];
+const find = (items, pred) => {
+  for (const it of items) {
+    if (pred(it)) return it;
+    const hit = it.items && find(it.items, pred);
+    if (hit) return hit;
+  }
+  return null;
+};
+const all = (items, pred, out = []) => {
+  for (const it of items) {
+    if (pred(it)) out.push(it);
+    if (it.items) all(it.items, pred, out);
+  }
+  return out;
+};
 
-test('figure SVG: width and height in mm, the journal width exactly, a viewBox in pt', () => {
+test('region: the frame corners are exactly the fields (H −10 to 10), and the page maps back to them', () => {
+  for (const plot of [spec().plot, { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-2.5, 4] }, { lx: 1, ly: 1, cos: 0, equal: false, u: [0.1, 0.7], v: [-3, 3] }]) {
+    const L = layoutFigure(spec({ plot }));
+    assert.deepEqual(L.region, { u: plot.u, v: plot.v });
+    const [[a0, b0], , [a2, b2]] = L.frame.corners;
+    const [u0, v0] = toUV(L, a0, b0), [u1, v1] = toUV(L, a2, b2);
+    close(u0, plot.u[0], 1e-9, 'u0'); close(v0, plot.v[0], 1e-9, 'v0');
+    close(u1, plot.u[1], 1e-9, 'u1'); close(v1, plot.v[1], 1e-9, 'v1');
+    const svg = figureSVG(L, RASTER);
+    assert.match(svg, new RegExp(`<g id="plot" data-region-u="${plot.u[0]} ${plot.u[1]}" data-region-v="${plot.v[0]} ${plot.v[1]}">`));
+    // Every tick label lies inside the region.
+    const ticks = all(find(L.items, (it) => it.cls === 'tick-labels').items, (it) => it.t === 'text').map((it) => Number(it.runs[0].text.replace('−', '-')));
+    assert.ok(ticks.every((t) => (t >= plot.u[0] - 1e-9 && t <= plot.u[1] + 1e-9) || (t >= plot.v[0] - 1e-9 && t <= plot.v[1] + 1e-9)));
+  }
+  assert.throws(() => layoutFigure(spec({ plot: { ...spec().plot, u: [3, 3] } })), /minimum below its maximum/);
+});
+
+test('page size: the SVG is the chosen width in mm, the height from the aspect or as given', () => {
   for (const j of JOURNALS) {
-    const fig = figureSVG(spec({ widthMm: j.mm }));
-    assert.equal(attr(fig.svg, 'svg', 'width'), `${j.mm}mm`);
-    assert.equal(attr(fig.svg, 'svg', 'height'), `${Number(fig.heightMm.toFixed(3))}mm`);
-    const [, , w, h] = attr(fig.svg, 'svg', 'viewBox').split(' ').map(Number);
-    assert.ok(Math.abs(w - j.mm * PT_PER_MM) < 1e-3);
-    assert.ok(Math.abs(h / w - fig.heightMm / j.mm) < 1e-4);
+    const L = layoutFigure(spec({ widthMm: j.mm })), svg = figureSVG(L, RASTER);
+    assert.equal(attr(svg, 'svg', 'width'), `${j.mm}mm`);
+    assert.equal(attr(svg, 'svg', 'height'), `${Number(L.heightMm.toFixed(3))}mm`);
+    const [, , w, h] = attr(svg, 'svg', 'viewBox').split(' ').map(Number);
+    close(w, j.mm * PT_PER_MM, 1e-3, 'viewBox width');
+    close(h / w, L.heightMm / j.mm, 1e-4, 'aspect');
+  }
+  const fixed = layoutFigure(spec({ widthMm: 120, heightMm: 60 }));
+  close(fixed.heightMm, 60, 1e-9, 'fixed height');
+  assert.equal(attr(figureSVG(fixed, RASTER), 'svg', 'height'), '60mm');
+});
+
+test('the metric is kept: a hexagonal HK plane keeps 60° and equal lengths, with a fixed height too', () => {
+  for (const heightMm of [null, 50, 150]) {
+    const L = layoutFigure(spec({ widthMm: 120, heightMm }));
+    const [p0, p1, , p3] = L.frame.corners;
+    const e1 = [p1[0] - p0[0], p1[1] - p0[1]], e2 = [p3[0] - p0[0], p3[1] - p0[1]];
+    const n1 = Math.hypot(...e1), n2 = Math.hypot(...e2);
+    close(n1, n2, 1e-6, `|a*| = |b*| (height ${heightMm})`);
+    close(Math.acos(-(e1[0] * e2[0] + e1[1] * e2[1]) / (n1 * n2)) * 180 / Math.PI, 120, 1e-6, 'the page angle between +H and +K (y down)');
+    // Inside the page.
+    for (const [x, y] of L.frame.corners) assert.ok(x >= 0 && x <= L.widthPt && y >= 0 && y <= L.heightPt);
   }
 });
 
-test('figure SVG: a colorbar group with live text ends at vmin and vmax, beside a raster image', () => {
-  const { svg } = figureSVG(spec());
-  assert.match(svg, /<g id="colorbar">/);
+test('raster: its pixels are the plot area\'s physical size × dpi, placed exactly over the frame', () => {
+  const L = layoutFigure(spec({ plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-5, 5] } }));
+  for (const dpi of [300, 600, 1200, 2400]) {
+    const size = rasterSize(L, dpi);
+    assert.equal(size.width, Math.round((L.frame.w / 72) * dpi));
+    assert.equal(size.height, Math.round((L.frame.h / 72) * dpi));
+    assert.equal(size.dpi, dpi);
+  }
+  const size = rasterSize(L, 1200), svg = figureSVG(L, { ...RASTER, ...size });
+  assert.match(svg, new RegExp(`data-px-width="${size.width}" data-px-height="${size.height}" data-dpi="1200"`));
+  const img = svg.match(/<image id="slice-raster" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/).slice(1).map(Number);
+  close(img[0], L.frame.x, 1e-3, 'x'); close(img[1], L.frame.y, 1e-3, 'y');
+  close(img[2], L.frame.w, 1e-3, 'w'); close(img[3], L.frame.h, 1e-3, 'h');
+  // 2:1 region on an orthogonal plane: the plot area is 2:1, and so is the raster.
+  close(size.width / size.height, 2, 2 / size.height, 'pixel aspect');
+  assert.equal((svg.match(/<image /g) ?? []).length, 1);
+  assert.match(svg, /image-rendering="pixelated"/);
+});
+
+test('raster: nearest neighbour from the bins, the no-data colour where there are none, nothing outside the region', () => {
+  // Data from −4 to 4 in 8 bins each way, value = column + 10 × row (row 3 col 5 is NaN); region −10 to 10.
+  const cols = 8, rows = 8, values = Float32Array.from({ length: 64 }, (_, i) => (i === 3 * 8 + 5 ? NaN : (i % 8) + 10 * Math.floor(i / 8)));
+  const scale = { scale: 'linear', min: 0, max: 77, soft: 1 }, norm = scaler(scale);
+  const layers = [{ values, rows, cols, x: [-4, 4], y: [-4, 4], clip: null, scale, lut: LUT }];
+  for (const plot of [{ lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] }, spec().plot]) {
+    const L = layoutFigure(spec({ plot, missing: '#e8ecf1' })), size = rasterSize(L, 150), px = rasterize(L, layers, size);
+    assert.equal(px.length, size.width * size.height * 4);
+    let seen = { data: 0, missing: 0, outside: 0 };
+    for (let j = 0; j < size.height; j += 7) {
+      for (let i = 0; i < size.width; i += 7) {
+        const x = L.frame.x + ((i + 0.5) * L.frame.w) / size.width, y = L.frame.y + ((j + 0.5) * L.frame.h) / size.height;
+        const [u, v] = toUV(L, x, y), o = 4 * (j * size.width + i), got = [...px.subarray(o, o + 4)];
+        if (u < -10 || u > 10 || v < -10 || v > 10) { assert.equal(got[3], 0, 'outside the region'); seen.outside++; continue; }
+        const c = Math.floor(u + 4), r = Math.floor(v + 4);
+        if (c < 0 || c >= 8 || r < 0 || r >= 8 || (r === 3 && c === 5)) { assert.deepEqual(got, [0xe8, 0xec, 0xf1, 255]); seen.missing++; continue; }
+        const k = Math.round(norm(c + 10 * r) * 255);
+        assert.deepEqual(got, [LUT[3 * k], LUT[3 * k + 1], LUT[3 * k + 2], 255], `bin (${r}, ${c})`);
+        seen.data++;
+      }
+    }
+    assert.ok(seen.data > 50 && seen.missing > 50);
+    if (plot.cos) assert.ok(seen.outside > 50); else assert.equal(seen.outside, 0);
+  }
+});
+
+test('raster: compared datasets each fill their own part of the region', () => {
+  const L = layoutFigure(spec({ plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [0, 1], v: [0, 1] } }));
+  const one = (val) => ({ values: Float32Array.of(val), rows: 1, cols: 1, x: [0, 1], y: [0, 1], scale: { scale: 'linear', min: 0, max: 255, soft: 1 }, lut: LUT });
+  const size = rasterSize(L, 100);
+  const px = rasterize(L, [{ ...one(10), clip: [[0, 0], [1, 0], [0, 1]] }, { ...one(200), clip: [[1, 0], [1, 1], [0, 1]] }], size);
+  const at = (fu, fv) => px[4 * (Math.floor((1 - fv) * size.height) * size.width + Math.floor(fu * size.width))];
+  assert.equal(at(0.1, 0.1), 10);
+  assert.equal(at(0.9, 0.9), 200);
+});
+
+test('lines: 0.5 pt by default for the frame, ticks and colorbar; the chosen width when set', () => {
+  for (const [lw, want] of [[undefined, 0.5], [1.25, 1.25]]) {
+    const L = layoutFigure(spec({ lineWidthPt: lw })), svg = figureSVG(L, RASTER);
+    assert.equal(find(L.items, (it) => it.cls === 'frame').width, want);
+    assert.equal(find(L.items, (it) => it.cls === 'ticks').width, want);
+    assert.equal(find(L.items, (it) => it.cls === 'colorbar-frame').width, want);
+    assert.match(svg, new RegExp(`<polygon class="frame" points="[^"]+" fill="none" stroke="#000000" stroke-width="${want}"`));
+    const widths = [...svg.matchAll(/stroke-width="([^"]+)"/g)].map((m) => Number(m[1]));
+    assert.ok(Math.min(...widths) >= want - 1e-9);
+  }
+});
+
+test('text: 7 pt by default in Helvetica/Arial, as live text; Times or the page font when chosen', () => {
+  const svg = figureSVG(layoutFigure(spec()), RASTER);
+  assert.match(svg, /font-size="7"/);
+  assert.match(svg, /font-family='Helvetica, Arial/);
+  assert.match(svg, /class="axis-label x"[^>]*>H \(r.l.u.\)</);
+  assert.match(svg, /class="axis-label y"[^>]*>K \(r.l.u.\)</);
+  assert.match(figureSVG(layoutFigure(spec({ font: 'serif', fontPt: 9 })), RASTER), /font-family='"Times New Roman", Times[^']*' font-size="9"/);
+  assert.match(figureSVG(layoutFigure(spec({ font: 'page' })), RASTER), /font-family='-apple-system/);
+  // No title by default; a white background by default, transparent when chosen.
+  assert.doesNotMatch(svg, /<g id="title">/);
+  assert.match(svg, /<rect id="background"[^>]*fill="#ffffff"/);
+  assert.doesNotMatch(figureSVG(layoutFigure(spec({ background: 'transparent' })), RASTER), /id="background"/);
+  assert.match(figureSVG(layoutFigure(spec({ title: 'L = 0' })), RASTER), /<g id="title"><text [^>]*font-weight="bold">L = 0<\/text>/);
+});
+
+test('colorbar on the right: a 1.5 mm gap from the plot, as tall as it, ends labelled vmin and vmax', () => {
+  const L = layoutFigure(spec({ plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] } }));
+  const bar = find(L.items, (it) => it.cls === 'colorbar-frame');
+  close(bar.x - (L.frame.x + L.frame.w), COLORBAR_GAP_MM * PT_PER_MM, 1e-9, 'gap');
+  close(bar.y, L.frame.y, 1e-9, 'top'); close(bar.h, L.frame.h, 1e-9, 'height');
+  const svg = figureSVG(L, RASTER);
+  assert.match(svg, /<g id="colorbar" data-position="right">/);
   assert.match(svg, /<g class="colorbar-bar" data-scale="asinh" data-vmin="0" data-vmax="120" data-softening="3">/);
   const ends = [...svg.matchAll(/<text [^>]*class="cbar-end" data-value="([^"]+)">([^<]*)</g)].map((m) => [Number(m[1]), m[2]]);
   assert.deepEqual(ends, [[0, '0'], [120, '120']]);
   assert.match(svg, /<text [^>]*class="cbar-label"[^>]*>Intensity \(arb. units\)<\/text>/);
-  assert.match(svg, /<linearGradient id="cmap-0" x1="0" y1="1" x2="0" y2="0">/);
-  // Text stays text (no outlines), the axes have titles with units, and the image is the only raster.
-  assert.match(svg, /class="axis-label x"[^>]*>H \(r.l.u.\)</);
-  assert.match(svg, /class="axis-label y"[^>]*>K \(r.l.u.\)</);
-  assert.equal((svg.match(/<image /g) ?? []).length, 1);
-  assert.match(svg, /image-rendering="pixelated"/);
-  assert.match(svg, /<g id="hkl-grid"/);
-  assert.match(svg, /<rect id="background"[^>]*fill="#ffffff"/);
-  assert.doesNotMatch(svg, /<g id="title">/);
-  assert.match(svg, /font-size="7"/);
-  assert.match(svg, /font-family='Helvetica, Arial/);
+  // vmin at the bottom of the bar, vmax at the top.
+  const endY = [...svg.matchAll(/<text x="[^"]+" y="([^"]+)" class="cbar-end"/g)].map((m) => Number(m[1]));
+  assert.ok(endY[0] > endY[1]);
+  for (const m of svg.matchAll(/<text x="([^"]+)"/g)) assert.ok(Number(m[1]) >= 0 && Number(m[1]) < L.widthPt);
 });
 
-test('figure SVG: the colorbar is as tall as the plot area; no line thinner than 0.5 pt', () => {
-  const { svg } = figureSVG(spec());
-  const frame = svg.match(/<g id="axes"><polygon points="([^"]+)"/)[1].split(' ').map((p) => p.split(',').map(Number));
-  const ys = frame.map(([, y]) => y), bar = svg.match(/<g class="colorbar-bar"[^>]*><rect x="[^"]+" y="([^"]+)" width="[^"]+" height="([^"]+)"/);
-  assert.ok(Math.abs(Number(bar[1]) - Math.min(...ys)) < 1e-2);
-  assert.ok(Math.abs(Number(bar[2]) - (Math.max(...ys) - Math.min(...ys))) < 1e-2);
-  const widths = [...svg.matchAll(/stroke-width="([^"]+)"/g)].map((m) => Number(m[1]));
-  assert.ok(widths.length > 3 && Math.min(...widths) >= MIN_LINE_PT);
-  // Everything inside the page.
-  const [, , W] = attr(svg, 'svg', 'viewBox').split(' ').map(Number);
-  for (const m of svg.matchAll(/<text x="([^"]+)"/g)) assert.ok(Number(m[1]) >= 0 && Number(m[1]) < W);
+test('colorbar on top: a 1.5 mm gap above the plot, along its top edge, vmin on the left', () => {
+  for (const plot of [{ lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] }, spec().plot]) {
+    const L = layoutFigure(spec({ plot, colorbarPosition: 'top' })), bar = find(L.items, (it) => it.cls === 'colorbar-frame');
+    const [, , [tx1], [tx0, ty]] = L.frame.corners;
+    close(ty - (bar.y + bar.h), COLORBAR_GAP_MM * PT_PER_MM, 1e-9, 'gap');
+    close(bar.x, tx0, 1e-9, 'left'); close(bar.w, tx1 - tx0, 1e-9, 'width');
+    assert.ok(bar.y > 0);
+    const svg = figureSVG(L, RASTER);
+    assert.match(svg, /<g id="colorbar" data-position="top">/);
+    const ends = [...svg.matchAll(/<text x="([^"]+)" y="[^"]+" class="cbar-end" data-value="([^"]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    assert.deepEqual(ends.map((e) => e[1]), [0, 120]);
+    assert.ok(ends[0][0] < ends[1][0]);
+    for (const m of svg.matchAll(/<text x="([^"]+)" y="([^"]+)"/g)) assert.ok(Number(m[2]) > 0 && Number(m[1]) >= 0 && Number(m[1]) <= L.widthPt);
+  }
 });
 
-test('figure SVG: transparent background, a title, a log colorbar with 10ⁿ superscripts, and own-range bars', () => {
+test('colorbar ticks are placed by the norm on both sides, and the bands follow the LUT', () => {
+  for (const scale of [{ scale: 'linear', min: 0, max: 50, soft: 1 }, { scale: 'log', min: 0.1, max: 1000, soft: 1 }, { scale: 'asinh', min: -20, max: 200, soft: 2 }]) {
+    for (const colorbarPosition of ['right', 'top']) {
+      const L = layoutFigure(spec({ colorbarPosition, bars: [{ scale, lut: LUT, letter: '' }] }));
+      const bar = find(L.items, (it) => it.cls === 'colorbar-frame'), norm = scaler(scale);
+      for (const k of all(L.items, (it) => it.cls === 'cbar-end' || it.cls === 'cbar-tick')) {
+        const t = norm(k.data.value);
+        if (colorbarPosition === 'right') close(k.y - 0.36 * 7, bar.y + bar.h - t * bar.h, 1e-9, `${scale.scale} ${k.data.value}`);
+        else close(k.x, bar.x + t * bar.w, 1e-9, `${scale.scale} ${k.data.value}`);
+      }
+      assert.equal(find(L.items, (it) => it.t === 'bands').bands.length, 256);
+    }
+  }
+});
+
+test('own colour ranges: one colorbar per dataset, each with its letter', () => {
   const log = { scale: 'log', min: 0.1, max: 1000, soft: 1 };
-  const { svg } = figureSVG(spec({ background: 'transparent', title: 'L = 0', bars: [{ scale: log, lut: LUT, letter: 'A' }, { scale: { ...log, max: 50 }, lut: LUT, letter: 'B' }] }));
-  assert.doesNotMatch(svg, /id="background"/);
-  assert.match(svg, /<g id="title"><text [^>]*>L = 0<\/text>/);
-  assert.equal((svg.match(/class="colorbar-bar"/g) ?? []).length, 2);
-  assert.match(svg, /class="cbar-tick" data-value="100">100</);
-  assert.match(svg, /class="cbar-end" data-value="1000">1000</);
-  assert.match(svg, /class="cbar-letter"[^>]*>A</);
-  const big = figureSVG(spec({ bars: [{ scale: { scale: 'log', min: 1, max: 1e6, soft: 1 }, lut: LUT }] })).svg;
+  for (const colorbarPosition of ['right', 'top']) {
+    const svg = figureSVG(layoutFigure(spec({ colorbarPosition, bars: [{ scale: log, lut: LUT, letter: 'A' }, { scale: { ...log, max: 50 }, lut: LUT, letter: 'B' }] })), RASTER);
+    assert.equal((svg.match(/class="colorbar-bar"/g) ?? []).length, 2);
+    assert.match(svg, /class="cbar-letter"[^>]*>A</);
+    assert.match(svg, /class="cbar-letter"[^>]*>B</);
+  }
+  const big = figureSVG(layoutFigure(spec({ bars: [{ scale: { scale: 'log', min: 1, max: 1e6, soft: 1 }, lut: LUT }] })), RASTER);
   assert.match(big, /data-value="1000000">10<tspan dy="-0.42em" font-size="70%">6<\/tspan>/);
 });
 
-test('figure SVG: a narrow column with large lettering still fits; too narrow is an error', () => {
-  const fig = figureSVG(spec({ widthMm: 57, fontPt: 8 }));
-  assert.ok(fig.heightMm > 20 && fig.heightMm < 70);
-  assert.throws(() => figureSVG(spec({ widthMm: 12 })), /too narrow/);
+test('a narrow column with large lettering still fits; too small is an error', () => {
+  const L = layoutFigure(spec({ widthMm: 57, fontPt: 12 }));
+  assert.ok(L.heightMm > 20 && L.heightMm < 80);
+  assert.throws(() => layoutFigure(spec({ widthMm: 12 })), /too small/);
+  assert.throws(() => layoutFigure(spec({ widthMm: 89, heightMm: 8 })), /too small/);
 });
 
 function tinyPNG() {
@@ -179,8 +351,10 @@ test('PNG resolution: one pHYs chunk after IHDR, 600 dpi in pixels per metre, a 
   assert.throws(() => withPngDpi(new Uint8Array(20), 600), /not a PNG/);
 });
 
-test('PNG size: 600 dpi, lowered only where a phone could not draw it', () => {
-  assert.deepEqual(pngSize(89, 70), { dpi: 600, width: 2102, height: 1654 });
+test('PNG size: 1200 dpi by default, lowered only where a phone could not draw it', () => {
+  assert.deepEqual(pngSize(89, 70, 600), { dpi: 600, width: 2102, height: 1654 });
+  assert.deepEqual(pngSize(89, 70), { dpi: 1200, width: 4205, height: 3307 });
   const big = pngSize(183, 160);
+  assert.equal(pngSize(183, 160, 1200, 1e9).dpi, 1200);
   assert.ok(big.dpi < 600 && big.width * big.height <= 16e6);
 });
