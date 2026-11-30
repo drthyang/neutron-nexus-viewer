@@ -1,0 +1,480 @@
+// The Production tab: a slice as a figure for publication, with a live preview
+// at its paper size beside its settings (figure.js lays it out). The region is
+// given per axis in the axis's units; the page in cm or in; text in pt; the
+// colorbar right of or above the plot; the slice a raster at the chosen dpi,
+// nearest neighbour from the bins, and everything else vector. The SVG and PNG
+// are made ahead of the click, and the PDF once it has been asked for, so Save
+// downloads at once, as iOS Safari needs. Settings are kept for the session.
+
+import {
+  DPI, FONT_PT, FONTS, figureSVG, HEIGHT_MM, JOURNALS, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, WIDTH_MM, withPngDpi,
+} from './figure.js';
+import { figurePDF } from './figure-pdf.js';
+
+const $ = (id) => document.getElementById(id);
+const KEY = 'nxv-production';
+const CUSTOM = 'custom';
+/** pdf-lib and its fontkit (UMD builds: they set window.PDFLib and window.fontkit), and the fonts the PDF embeds, pinned with their hashes. Keep the versions in step with package.json. */
+const CDN = 'https://cdn.jsdelivr.net/npm';
+const PDF_SCRIPTS = [
+  { url: `${CDN}/pdf-lib@1.17.1/dist/pdf-lib.min.js`, sri: 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI', global: 'PDFLib' },
+  { url: `${CDN}/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js`, sri: 'sha384-2p6U+1mmqF10USehFeRiyG2ESG9FwIqN+jxULn5w9jjQIihSn9Pt13dVCn/Hawjn', global: 'fontkit' },
+];
+const PDF_FONTS = {
+  sans: {
+    regular: { url: `${CDN}/@expo-google-fonts/arimo@0.4.3/400Regular/Arimo_400Regular.ttf`, sri: 'sha384-cHgouPgjXHKEOSNRjpHh2tXcVMH4UGugArbYamYqlxUvaiBJES9libLcLU0vUgZd' },
+    bold: { url: `${CDN}/@expo-google-fonts/arimo@0.4.3/700Bold/Arimo_700Bold.ttf`, sri: 'sha384-9a/9rCESWKmmcbyjNR5cnpoBLSgs/ZvzKmsJlucmNCWOEA0gBCA9vNTDienWervG' },
+  },
+  serif: {
+    regular: { url: `${CDN}/@expo-google-fonts/tinos@0.4.2/400Regular/Tinos_400Regular.ttf`, sri: 'sha384-M7MBSeVSiFWnf9hkKBt2EinuFIAi6h6Xm7D6fmSz4vH1cT0fd8HPi4xHHK4vfZmu' },
+    bold: { url: `${CDN}/@expo-google-fonts/tinos@0.4.2/700Bold/Tinos_700Bold.ttf`, sri: 'sha384-GT5OOQCZ4cGqOEjlIy/BGexsb1bsRuxH9Y/WsDQBV/4PWZ+DKUN9rGWLcy/mGbH1' },
+  },
+};
+
+/** iOS and iPadOS draw no canvas above 16.7 million pixels; other browsers allow far more (Chrome 268 million). */
+const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+const MAX_PIXELS = IOS ? 16_000_000 : 120_000_000;
+
+const fmtLen = (x) => String(Number(x.toFixed(2)));
+const fmtMm = (x) => String(Number(x.toFixed(1)));
+const fmtField = (x) => String(Number(Number(x).toPrecision(6)));
+
+const DEFAULTS = {
+  slice: null, journal: 'nature-1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
+  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, colorbarPosition: 'right',
+  dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
+  // Per slice: { u: [lo, hi], v: [lo, hi] } typed by the user; titles; colorbar labels per quantity.
+  regions: {}, titles: {}, labels: {},
+};
+
+/**
+ * `hooks`:
+ * - panels(): the slices, [{ key, label, title }]
+ * - base(key): the slice as the view shows it (figure.js's spec without the tab's
+ *   choices: plot geometry, labels, bars, splitLines, tags, missing, grid { show, label },
+ *   layers for rasterize(), view { u, v } (the visible range), axes { x, y } (names with
+ *   units), defaultTitle, defaultLabel, fileStem, description), or null without data
+ * - download(blob, name); setMode(production: boolean)
+ * Returns { open(key), refresh(), active() }.
+ */
+export function setupProduction(hooks) {
+  let state = { ...DEFAULTS };
+  try { state = { ...state, ...JSON.parse(sessionStorage.getItem(KEY)) }; } catch { /* storage unavailable */ }
+  let active = false, base = null, layout = null, job = 0, previewTimer = 0, exportTimer = 0, zoom = 'fit';
+  let files = { svg: null, png: null, pdf: null }, pdfWanted = false, pdfLibs = null;
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
+
+  // ---- controls ----
+  const sel = $('pr-journal');
+  sel.innerHTML = [...JOURNALS.map((j) => `<option value="${j.id}">${j.label}, ${j.id.startsWith('nature') ? `${j.mm} mm` : `${j.mm / 10} cm`}</option>`),
+    `<option value="${CUSTOM}">Custom</option>`].join('');
+  $('pr-family').innerHTML = Object.entries(FONTS).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+  $('pr-dpi').innerHTML = [...DPI.choices.map((d) => `<option value="${d}">${d} dpi</option>`), `<option value="${CUSTOM}">Custom</option>`].join('');
+  const seg = (el, value) => {
+    el.dataset.value = value;
+    for (const b of el.querySelectorAll('button')) b.classList.toggle('on', b.dataset.value === value);
+  };
+  const toUnit = (mm) => (state.unit === 'in' ? mm / MM_PER_IN : mm / 10);
+  const fromUnit = (x) => (state.unit === 'in' ? x * MM_PER_IN : x * 10);
+
+  /** The controls from the state. */
+  function showState() {
+    sel.value = JOURNALS.some((j) => j.id === state.journal) ? state.journal : CUSTOM;
+    $('pr-unit').value = state.unit;
+    for (const id of ['pr-width-unit', 'pr-height-unit']) $(id).textContent = state.unit;
+    const step = state.unit === 'in' ? 0.01 : 0.1;
+    $('pr-width').step = $('pr-height').step = step;
+    $('pr-width').value = fmtLen(toUnit(state.widthMm));
+    $('pr-auto-h').checked = state.autoHeight;
+    $('pr-height').disabled = state.autoHeight;
+    if (!state.autoHeight) $('pr-height').value = fmtLen(toUnit(state.heightMm));
+    $('pr-font').value = state.fontPt;
+    $('pr-family').value = state.font;
+    $('pr-line').value = state.lineWidthPt;
+    seg($('pr-cbar-pos'), state.colorbarPosition);
+    seg($('pr-bg'), state.background);
+    const preset = DPI.choices.includes(state.dpi);
+    $('pr-dpi').value = preset ? String(state.dpi) : CUSTOM;
+    $('pr-dpi-custom').closest('label').hidden = preset;
+    $('pr-dpi-custom').value = state.dpi;
+    $('pr-title-on').checked = state.titleOn;
+    $('pr-title-text').hidden = !state.titleOn;
+  }
+
+  function showSlices() {
+    const list = hooks.panels();
+    if (!list.some((p) => p.key === state.slice)) state.slice = list[0]?.key ?? null;
+    $('pr-slice').innerHTML = list.map((p) => `<button type="button" role="tab" data-value="${p.key}" title="${p.title}">${p.label}</button>`).join('');
+    seg($('pr-slice'), state.slice);
+  }
+
+  /** The region fields for the slice (its typed region, else the visible range). */
+  function showRegion() {
+    const r = state.regions[state.slice] ?? base.view;
+    $('pr-u-name').textContent = base.axes.x;
+    $('pr-v-name').textContent = base.axes.y;
+    $('pr-u0').value = fmtField(r.u[0]); $('pr-u1').value = fmtField(r.u[1]);
+    $('pr-v0').value = fmtField(r.v[0]); $('pr-v1').value = fmtField(r.v[1]);
+    $('pr-region-view').disabled = !state.regions[state.slice];
+  }
+
+  const note = (id, msg, kind = '') => {
+    $(id).textContent = msg;
+    $(id).className = `note ${kind}`;
+    $(id).hidden = !msg;
+  };
+
+  /** The tab's choices, checked: the figure spec's own part. Throws with a message for the panel. */
+  function choices() {
+    const num = (id) => Number($(id).value);
+    const r = { u: [num('pr-u0'), num('pr-u1')], v: [num('pr-v0'), num('pr-v1')] };
+    for (const [k, name] of [['u', base.axes.x], ['v', base.axes.y]]) {
+      if (!r[k].every(Number.isFinite)) throw new Error(`Give ${name} a minimum and a maximum.`);
+      if (!(r[k][0] < r[k][1])) throw new Error(`${name}: the minimum must be below the maximum.`);
+    }
+    const widthMm = state.widthMm;
+    if (!(widthMm >= WIDTH_MM.min && widthMm <= WIDTH_MM.max)) throw new Error(`Use a width from ${fmtLen(toUnit(WIDTH_MM.min))} to ${fmtLen(toUnit(WIDTH_MM.max))} ${state.unit}.`);
+    if (!state.autoHeight && !(state.heightMm >= HEIGHT_MM.min && state.heightMm <= HEIGHT_MM.max)) throw new Error(`Use a height from ${fmtLen(toUnit(HEIGHT_MM.min))} to ${fmtLen(toUnit(HEIGHT_MM.max))} ${state.unit}.`);
+    if (!(state.fontPt >= FONT_PT.min && state.fontPt <= FONT_PT.max)) throw new Error(`Use a font size from ${FONT_PT.min} to ${FONT_PT.max} pt.`);
+    if (!(state.lineWidthPt >= LINE_PT.min && state.lineWidthPt <= LINE_PT.max)) throw new Error(`Use a line width from ${LINE_PT.min} to ${LINE_PT.max} pt.`);
+    if (!(state.dpi >= DPI.min && state.dpi <= DPI.max)) throw new Error(`Use a resolution from ${DPI.min} to ${DPI.max} dpi.`);
+    return {
+      region: r, widthMm, heightMm: state.autoHeight ? null : state.heightMm,
+      fontPt: state.fontPt, font: state.font, lineWidthPt: state.lineWidthPt, background: state.background,
+      colorbarPosition: state.colorbarPosition,
+      title: state.titleOn ? $('pr-title-text').value.trim() : '',
+      colorbarLabel: $('pr-cbar-label').value.trim(),
+      grid: { show: state.grid ?? base.grid.show, name: base.grid.label },
+    };
+  }
+
+  /** Text widths as the browser sets the chosen font. */
+  const ctx = document.createElement('canvas').getContext('2d');
+  const measure = (text, size) => {
+    ctx.font = `${size * 10}px ${FONTS[state.font].css}`;
+    return ctx.measureText(text).width / 10;
+  };
+
+  /** The dpi used: the chosen one, lowered where this browser could not draw the page or the raster. */
+  function effectiveDpi(L) {
+    const page = pngSize(L.widthMm, L.heightMm, state.dpi, MAX_PIXELS);
+    let dpi = page.dpi;
+    while (dpi > DPI.min) {
+      const r = rasterSize(L, dpi);
+      if (r.width * r.height <= MAX_PIXELS) break;
+      dpi = Math.floor(dpi * Math.sqrt(MAX_PIXELS / (r.width * r.height)));
+    }
+    return dpi;
+  }
+
+  /** The raster's pixels as a canvas. */
+  function rasterCanvas(L, size) {
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const c = canvas.getContext('2d');
+    c.putImageData(new ImageData(rasterize(L, base.layers, size), size.width, size.height), 0, 0);
+    return canvas;
+  }
+  const toBlob = (canvas) => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('the browser made no image'))), 'image/png'));
+  const dataURL = (blob) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+  const svgURL = (svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+
+  /** Lay the figure out again and show it; the exports follow. */
+  function update() {
+    clearTimeout(previewTimer);
+    clearTimeout(exportTimer);
+    const mine = ++job;
+    files = { svg: null, png: null, pdf: null };
+    showFiles();
+    if (!active) return;
+    base = state.slice ? hooks.base(state.slice) : null;
+    if (!base) {
+      layout = null;
+      note('pr-note', 'Waiting for the slice…');
+      return;
+    }
+    let c;
+    try {
+      c = choices();
+      // Compared datasets split the region itself (its diagonal or quarters), as a view splits its window.
+      base = hooks.base(state.slice, c.region);
+      layout = layoutFigure({
+        ...base, ...c,
+        description: `${base.description} Region ${base.axes.x} ${c.region.u[0]} to ${c.region.u[1]}, ${base.axes.y} ${c.region.v[0]} to ${c.region.v[1]}.`,
+      }, measure);
+    } catch (err) {
+      layout = null;
+      note('pr-note', err.message, 'error');
+      return;
+    }
+    note('pr-note', '');
+    if (!state.autoHeight) state.heightMm = Number(state.heightMm);
+    else $('pr-height').value = fmtLen(toUnit(layout.heightMm));
+    save();
+    const dpi = effectiveDpi(layout), size = rasterSize(layout, dpi);
+    $('pr-size').textContent = `${fmtMm(layout.widthMm)} × ${fmtMm(layout.heightMm)} mm · ${state.fontPt} pt · ${state.lineWidthPt} pt lines`;
+    const plotMm = `${fmtMm(layout.frame.w / 72 * MM_PER_IN)} × ${fmtMm(layout.frame.h / 72 * MM_PER_IN)} mm`;
+    note('pr-raster-note', `Slice raster: ${size.width} × ${size.height} px, the plot area (${plotMm}) at ${dpi} dpi, each pixel the bin under it (nearest neighbour, no smoothing).`);
+    note('pr-dpi-note', dpi < state.dpi ? `This ${IOS ? 'device' : 'browser'} can draw at most ${(MAX_PIXELS / 1e6).toFixed(0)} million pixels: ${dpi} dpi instead of ${state.dpi}. The SVG and PDF stay vector.` : '', 'warn');
+    previewTimer = setTimeout(() => preview(mine), 30);
+    exportTimer = setTimeout(() => prepare(mine, dpi), 600);
+  }
+
+  /** The preview: the figure at the zoom shown, its raster at the screen's resolution. */
+  function preview(mine) {
+    if (mine !== job || !layout) return;
+    const stage = $('pr-stage'), cssPerMm = 96 / MM_PER_IN;
+    // Narrow screens: the stage as tall as the page fitted to its width (no empty desk above and below).
+    if (matchMedia('(max-width: 1000px)').matches) {
+      const k0 = (stage.clientWidth - 32) / (layout.widthMm * cssPerMm);
+      stage.style.height = `${Math.round(Math.min(innerHeight * 0.7, layout.heightMm * cssPerMm * k0 + 34))}px`;
+    } else stage.style.height = '';
+    const fit = Math.min((stage.clientWidth - 32) / (layout.widthMm * cssPerMm), (stage.clientHeight - 32) / (layout.heightMm * cssPerMm));
+    const k = zoom === 'fit' ? Math.max(0.05, fit) : 1;
+    const img = $('pr-paper');
+    img.style.width = `${layout.widthMm * cssPerMm * k}px`;
+    img.style.height = `${layout.heightMm * cssPerMm * k}px`;
+    img.classList.toggle('transparent', state.background === 'transparent');
+    $('pr-zoom-pct').textContent = `${Math.round(k * 100)} %`;
+    const dpi = Math.min(effectiveDpi(layout), Math.max(72, Math.ceil(96 * k * (devicePixelRatio || 1))));
+    const size = rasterSize(layout, dpi), canvas = rasterCanvas(layout, size);
+    const url = svgURL(figureSVG(layout, { href: canvas.toDataURL('image/png'), ...size }));
+    const old = img.src;
+    img.src = url;
+    if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  }
+
+  /** The files, at the chosen dpi: SVG and PNG always, the PDF once asked for. */
+  async function prepare(mine, dpi) {
+    if (mine !== job || !layout) return;
+    const L = layout, b = base;
+    try {
+      const size = rasterSize(L, dpi), canvas = rasterCanvas(L, size);
+      const rasterPNG = await toBlob(canvas);
+      if (mine !== job) return;
+      const svg = figureSVG(L, { href: await dataURL(rasterPNG), ...size });
+      if (mine !== job) return;
+      files.svg = new Blob([svg], { type: 'image/svg+xml' });
+      showFiles();
+      files.png = await renderPNG(L, svg, dpi);
+      if (mine !== job) return;
+      showFiles();
+      if (pdfWanted) await preparePDF(mine, L, b, canvas, size);
+      canvas.width = canvas.height = 0;
+    } catch (err) {
+      if (mine === job) note('pr-file-note', `The files could not be made: ${err.message}.`, 'error');
+    }
+  }
+
+  /** The whole figure drawn from its SVG at `dpi`, as a PNG that states its resolution. */
+  async function renderPNG(L, svg, dpi) {
+    const size = pngSize(L.widthMm, L.heightMm, dpi, Infinity);
+    const url = svgURL(svg), img = new Image();
+    img.src = url;
+    try { await img.decode(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    canvas.getContext('2d').drawImage(img, 0, 0, size.width, size.height);
+    const blob = await toBlob(canvas);
+    canvas.width = canvas.height = 0;
+    return new Blob([withPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi)], { type: 'image/png' });
+  }
+
+  /** pdf-lib, fontkit and the fonts, from jsDelivr with their hashes checked (once). */
+  function loadPdfLibs(family) {
+    const script = ({ url, sri, global }) => (window[global] ? Promise.resolve() : new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = url;
+      s.integrity = sri;
+      s.crossOrigin = 'anonymous';
+      s.onload = () => (window[global] ? resolve() : reject(new Error(`${global} did not load`)));
+      s.onerror = () => { s.remove(); reject(new Error(`could not load ${url}`)); };
+      document.head.append(s);
+    }));
+    const font = ({ url, sri }) => fetch(url, { integrity: sri, mode: 'cors' }).then((r) => {
+      if (!r.ok) throw new Error(`could not load ${url}`);
+      return r.arrayBuffer();
+    });
+    pdfLibs ??= { scripts: null, fonts: {} };
+    pdfLibs.scripts ??= Promise.all(PDF_SCRIPTS.map(script)).catch((err) => { pdfLibs.scripts = null; throw err; });
+    pdfLibs.fonts[family] ??= Promise.all([font(PDF_FONTS[family].regular), font(PDF_FONTS[family].bold)])
+      .then(([regular, bold]) => ({ regular, bold }))
+      .catch((err) => { delete pdfLibs.fonts[family]; throw err; });
+    return Promise.all([pdfLibs.scripts, pdfLibs.fonts[family]]).then(([, fonts]) => ({ lib: { PDFLib: window.PDFLib, fontkit: window.fontkit }, fonts: { [family]: fonts } }));
+  }
+
+  async function preparePDF(mine, L, b, canvas, size) {
+    const family = FONTS[L.font].pdf;
+    showFiles('Preparing…');
+    let tools;
+    try {
+      tools = await loadPdfLibs(family);
+    } catch {
+      if (mine === job) {
+        pdfWanted = false;
+        showFiles();
+        note('pr-file-note', 'The PDF tools could not be loaded from cdn.jsdelivr.net: check the network and try again. The SVG and PNG still work.', 'error');
+      }
+      return;
+    }
+    if (mine !== job) return;
+    const pixels = canvas.getContext('2d').getImageData(0, 0, size.width, size.height).data;
+    const bytes = await figurePDF(L, { ...size, pixels }, tools.lib, tools.fonts, { title: b.defaultTitle });
+    if (mine !== job) return;
+    files.pdf = new Blob([bytes], { type: 'application/pdf' });
+    showFiles();
+  }
+
+  /** The Save buttons: enabled once their file is made. */
+  function showFiles(pdfState = '') {
+    $('pr-svg').disabled = !files.svg;
+    $('pr-png').disabled = !files.png;
+    $('pr-png').textContent = files.png || !layout ? 'Save PNG' : files.svg ? 'Rendering PNG…' : 'Save PNG';
+    $('pr-pdf').disabled = !files.pdf && (pdfWanted || !layout);
+    $('pr-pdf').textContent = files.pdf ? 'Save PDF' : pdfState || (pdfWanted ? 'Preparing…' : 'Prepare PDF');
+    if (files.svg && !pdfState) note('pr-file-note', '');
+  }
+
+  // ---- events ----
+  const changed = () => update();
+  sel.addEventListener('change', () => {
+    state.journal = sel.value;
+    const j = JOURNALS.find((x) => x.id === sel.value);
+    if (j) state.widthMm = j.mm;
+    showState();
+    changed();
+  });
+  $('pr-width').addEventListener('input', () => {
+    state.widthMm = fromUnit(Number($('pr-width').value));
+    const j = JOURNALS.find((x) => Math.abs(x.mm - state.widthMm) < 0.05);
+    state.journal = j ? j.id : CUSTOM;
+    sel.value = j ? j.id : CUSTOM;
+    changed();
+  });
+  $('pr-unit').addEventListener('change', () => { state.unit = $('pr-unit').value; showState(); changed(); });
+  $('pr-auto-h').addEventListener('change', () => {
+    state.autoHeight = $('pr-auto-h').checked;
+    if (!state.autoHeight && layout) state.heightMm = Number(layout.heightMm.toFixed(1));
+    showState();
+    changed();
+  });
+  $('pr-height').addEventListener('input', () => { state.heightMm = fromUnit(Number($('pr-height').value)); changed(); });
+  $('pr-font').addEventListener('input', () => { state.fontPt = Number($('pr-font').value); changed(); });
+  $('pr-family').addEventListener('change', () => { state.font = $('pr-family').value; changed(); });
+  $('pr-line').addEventListener('input', () => { state.lineWidthPt = Number($('pr-line').value); changed(); });
+  $('pr-dpi').addEventListener('change', () => {
+    const v = $('pr-dpi').value;
+    if (v !== CUSTOM) state.dpi = Number(v);
+    $('pr-dpi-custom').closest('label').hidden = v !== CUSTOM;
+    $('pr-dpi-custom').value = state.dpi;
+    changed();
+  });
+  $('pr-dpi-custom').addEventListener('input', () => { state.dpi = Number($('pr-dpi-custom').value); changed(); });
+  for (const [id, keyName] of [['pr-cbar-pos', 'colorbarPosition'], ['pr-bg', 'background']]) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-value]');
+      if (!b) return;
+      state[keyName] = b.dataset.value;
+      seg($(id), b.dataset.value);
+      changed();
+    });
+  }
+  $('pr-grid').addEventListener('change', () => { state.grid = $('pr-grid').checked; changed(); });
+  $('pr-title-on').addEventListener('change', () => { state.titleOn = $('pr-title-on').checked; $('pr-title-text').hidden = !state.titleOn; changed(); });
+  $('pr-title-text').addEventListener('input', () => { state.titles[state.slice] = $('pr-title-text').value; changed(); });
+  $('pr-cbar-label').addEventListener('input', () => { if (base) state.labels[base.defaultLabel] = $('pr-cbar-label').value; changed(); });
+  for (const id of ['pr-u0', 'pr-u1', 'pr-v0', 'pr-v1']) {
+    $(id).addEventListener('input', () => {
+      const num = (x) => Number($(x).value);
+      state.regions[state.slice] = { u: [num('pr-u0'), num('pr-u1')], v: [num('pr-v0'), num('pr-v1')] };
+      $('pr-region-view').disabled = false;
+      changed();
+    });
+  }
+  $('pr-region-view').addEventListener('click', () => {
+    delete state.regions[state.slice];
+    if (base) showRegion();
+    changed();
+  });
+  $('pr-slice').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b || b.dataset.value === state.slice) return;
+    select(b.dataset.value);
+  });
+  $('pr-zoom').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b) return;
+    zoom = b.dataset.value;
+    seg($('pr-zoom'), zoom);
+    preview(job);
+  });
+  new ResizeObserver(() => { if (active && layout && zoom === 'fit') { clearTimeout(previewTimer); previewTimer = setTimeout(() => preview(job), 120); } }).observe($('pr-stage'));
+  $('pr-svg').onclick = () => files.svg && hooks.download(files.svg, `${base.fileStem}.svg`);
+  $('pr-png').onclick = () => files.png && hooks.download(files.png, `${base.fileStem}.png`);
+  $('pr-pdf').onclick = () => {
+    if (files.pdf) { hooks.download(files.pdf, `${base.fileStem}.pdf`); return; }
+    // The first PDF: load its tools and make it; Save PDF then downloads it.
+    pdfWanted = true;
+    update();
+  };
+
+  /** Show slice `key`: its region, title and the colorbar label for its quantity. */
+  function select(key) {
+    state.slice = key;
+    seg($('pr-slice'), key);
+    base = hooks.base(key);
+    if (base) {
+      showRegion();
+      $('pr-title-text').value = state.titles[key] ?? base.defaultTitle;
+      $('pr-cbar-label').value = state.labels[base.defaultLabel] ?? base.defaultLabel;
+      $('pr-grid').checked = state.grid ?? base.grid.show;
+      $('pr-grid-label').textContent = base.grid.label;
+    }
+    update();
+  }
+
+  function setActive(on) {
+    active = on;
+    hooks.setMode(on);
+    seg($('mode-tabs'), on ? 'production' : 'views');
+    if (!on) { job++; clearTimeout(previewTimer); clearTimeout(exportTimer); }
+  }
+
+  /** Open the tab on slice `key` (a slice's Figure button), or on the last one shown. */
+  function open(key) {
+    setActive(true);
+    showState();
+    showSlices();
+    select(key ?? state.slice);
+  }
+
+  $('mode-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b) return;
+    if (b.dataset.value === 'production') { if (!active) open(); } else if (active) setActive(false);
+  });
+
+  /** The slice or the color scale changed: follow it (the region typed stays, a region not typed follows the view). */
+  function refresh() {
+    if (!active) return;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      const had = !!base;
+      base = state.slice ? hooks.base(state.slice) : null;
+      if (base && (!had || !state.regions[state.slice])) {
+        showRegion();
+        if (!had) select(state.slice);
+      }
+      update();
+    }, 150);
+  }
+
+  return { open, refresh, active: () => active, close: () => setActive(false) };
+}
