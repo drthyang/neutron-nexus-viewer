@@ -56,4 +56,6 @@ which check the slice engine against the reference Python implementation, on eve
 [GNU Affero General Public License v3.0](LICENSE) © 2026 Tsung-Han Yang. If you run a modified
 version on a network server, you must make its complete source available to its users (AGPL §13).
 
+Third-party: [h5wasm](https://github.com/usnistgov/h5wasm) (NIST), [three.js](https://threejs.org) (MIT), [pdf-lib](https://pdf-lib.js.org) and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) (MIT), loaded from jsDelivr. PDF figures embed the fonts [Arimo](https://github.com/googlefonts/arimo) (© 2020 The Arimo Project Authors) and [Tinos](https://github.com/googlefonts/tinos) (© The Tinos Project Authors), under the [SIL Open Font License 1.1](https://openfontlicense.org).
+
 *This project is personal work, developed and maintained in my personal capacity.*
