@@ -513,6 +513,22 @@ body.panel-collapsed .panel { visibility: hidden; }
 .rk-bad { color: var(--red); }
 .rk-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; }
 .rk-foot { display: flex; justify-content: flex-end; gap: 0.8rem; padding: 1.2rem 1.4rem; border-top: 1px solid var(--border); }
+/* ---- Figure dialog (same frame as the Rigaku one) ------------------------------------ */
+.fig-dialog .pop-body { gap: 1.2rem; }
+.fig-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.4rem; }
+.fig-grid .wide { grid-column: 1 / -1; }
+.fig-grid select, .fig-grid input[type=text], .fig-grid .num { width: 100%; }
+.fig-preview { display: flex; align-items: center; justify-content: center; min-height: 12rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  /* A checkerboard shows a transparent background. */
+  background: repeating-conic-gradient(#eef1f5 0% 25%, #ffffff 0% 50%) 0 0 / 1.6rem 1.6rem; }
+.fig-preview img { display: block; max-width: 100%; max-height: 42vh; height: auto; box-shadow: 0 0 0 1px var(--border); }
+.fig-dialog .rk-foot { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .fig-grid { grid-template-columns: minmax(0, 1fr); }
+  .fig-dialog .rk-foot > .btn { flex: 1; }
+  .fig-preview img { max-height: 32vh; }
+}
+
 /* ---- Reindex dialog (same frame as the Rigaku one) ------------------------------------ */
 .rk-dialog #ri-options, .rk-dialog #ri-result { display: flex; flex-direction: column; gap: 1.2rem; }
 .rk-dialog #ri-options[hidden], .rk-dialog #ri-result[hidden] { display: none; }
@@ -1018,6 +1034,29 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
     </div>
   </div>
   <div class="rk-foot"><button id="ur-cancel" class="btn btn-ghost" type="button">Close</button><button id="ur-run" class="btn btn-primary" type="button">Find peaks and refine</button></div>
+</dialog>
+
+<!-- A slice as a figure for publication (figure-ui.js, figure.js) -->
+<dialog id="figure" class="rk-dialog fig-dialog" aria-labelledby="fig-title">
+  <div class="pop-head"><span id="fig-title" class="pop-title">Figure</span>
+    <button id="fig-close" class="icon-btn" type="button" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
+  <div class="pop-body">
+    <div class="fig-preview"><img id="fig-preview" alt="Preview of the figure"></div>
+    <p id="fig-size" class="note"></p>
+    <div class="fig-grid">
+      <label class="field"><span class="label">Size</span><select id="fig-journal"></select></label>
+      <label id="fig-custom-wrap" class="field" hidden><span class="label">Width (mm)</span><input id="fig-width" class="num" type="number" min="30" max="250" step="1" value="89"></label>
+      <label class="field" title="Lettering size on the page: 7 pt suits most journals (5 to 8 pt)"><span class="label">Lettering (pt)</span><input id="fig-font" class="num" type="number" min="5" max="8" step="0.5" value="7"></label>
+      <div class="field"><span class="label">Background</span>
+        <div id="fig-bg" class="segmented fill sm" role="group" aria-label="Background" data-value="white"><button type="button" class="on" data-value="white">White</button><button type="button" data-value="transparent">Transparent</button></div></div>
+      <label class="field wide" title="The colorbar's label: the plotted quantity and its units"><span class="label">Colorbar label</span><input id="fig-cbar-label" type="text" autocomplete="off" spellcheck="false"></label>
+      <div class="field wide"><label class="switch"><input id="fig-title-on" type="checkbox"><span class="switch-track"></span><span class="switch-label">Title</span></label>
+        <input id="fig-title-text" type="text" autocomplete="off" spellcheck="false" aria-label="Title text" hidden></div>
+      <label id="fig-grid-wrap" class="switch wide"><input id="fig-grid" type="checkbox"><span class="switch-track"></span><span id="fig-grid-label" class="switch-label">HKL grid</span></label>
+    </div>
+    <p id="fig-note" class="note" hidden></p>
+  </div>
+  <div class="rk-foot"><button id="fig-cancel" class="btn btn-ghost" type="button">Close</button><button id="fig-svg" class="btn btn-ghost" type="button" title="Vector SVG with live text; the intensity image stays a raster inside it">Save SVG</button><button id="fig-png" class="btn btn-primary" type="button">Save PNG</button></div>
 </dialog>
 
 <!-- Popovers, positioned under their trigger buttons by app.js -->

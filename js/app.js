@@ -1,6 +1,8 @@
 import { COLORMAPS } from './colormaps.js';
 import { cutAxis, cutBand, cutCrossing, cutEdges } from './cut.js';
 import { exportPlan } from './export.js';
+import { quantityLabel } from './figure.js';
+import { setupFigure } from './figure-ui.js';
 import { colorTicks, fmtValue, niceStep, niceTicks, scaler } from './scale.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
 import { distinctParts, nameStart } from './names.js';
@@ -38,6 +40,8 @@ const ICONS = {
   restore: svg('<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14"/>'),
   reset: svg('<path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8"/><path d="M2.5 2.5v3h3"/>'),
   gear: svg('<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5" fill="#fff"/><circle cx="10.5" cy="8" r="1.5" fill="#fff"/><circle cx="7" cy="11.5" r="1.5" fill="#fff"/>'),
+  // A figure for publication: a plot frame with a colorbar beside it.
+  figure: svg('<rect x="1.75" y="2.75" width="8.5" height="10.5" rx="0.5"/><path d="M4 10.5l2-3 1.5 1.5 1.5-2.5"/><path d="M12.75 2.75v10.5" stroke-width="2.5"/>'),
   download: svg('<path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25"/><path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11"/>'),
   // How compared datasets share a slice: split along the diagonal (two), or quadrants (three or four).
   diagonal: svg('<path d="M1.75 1.75v12.5h12.5Z" fill="currentColor" opacity="0.3" stroke="none"/><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1"/><path d="M2.25 2.25l11.5 11.5"/>', 14),
@@ -856,6 +860,7 @@ function setupViewer() {
     shell.q('.view-pos').insertAdjacentHTML('beforebegin', '<span class="view-angle" hidden></span>');
     shell.actions.innerHTML = `
       <button type="button" class="btn btn-ghost btn-xs zoom-reset" hidden title="${RESET_ZOOM_TITLE}">Reset zoom</button>
+      <button type="button" class="icon-btn figure" title="Figure for publication: SVG and 600 dpi PNG at a journal's column width, with a colorbar" aria-haspopup="dialog">${ICONS.figure}</button>
       <button type="button" class="icon-btn save" title="Save PNG">${ICONS.save}</button>`;
     shell.actions.append(shell.focusBtn, shell.maxBtn);
     shell.q('.view-body').innerHTML = `<canvas class="plot" role="img"></canvas><span class="overlay-chip" hidden></span>${zoomHint}`;
@@ -947,6 +952,7 @@ function setupViewer() {
     p.zoomReset.onclick = () => setZoom(p, null);
     wireZoom(p.canvas, q('.zoom-hint'), sliceZoom(p));
     q('.save').onclick = () => savePNG(p);
+    q('.figure').onclick = () => figureUI.open(p);
     resized.observe(p.canvas);
     panels.push(p);
   }
@@ -2084,9 +2090,67 @@ function download(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name.replace(/[^\w.=+-]+/g, '_');
+  // In the page while clicked (iOS Safari), and the URL kept a minute for its download sheet.
+  a.hidden = true;
+  document.body.append(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+
+// ---- Figure for publication ----------------------------------------------------------
+
+/**
+ * A layer's colored image as a PNG data URL, enlarged by whole pixels (nearest
+ * neighbour) to about 2000 px, so the voxels stay sharp however the SVG or its PNG is drawn.
+ */
+function figureImage(canvas) {
+  const k = Math.max(1, Math.min(16, Math.floor(2048 / Math.max(canvas.width, canvas.height))));
+  const big = document.createElement('canvas');
+  big.width = canvas.width * k;
+  big.height = canvas.height * k;
+  const c = big.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.drawImage(canvas, 0, 0, big.width, big.height);
+  return big.toDataURL('image/png');
+}
+
+/**
+ * Panel p as a figure (figure.js's spec), as the view shows it: its window, the
+ * datasets shown and their parts, the color scale (one, or each dataset's own
+ * range), the HKL grid; no guides or cut overlay.
+ */
+function figureBase(p) {
+  if (!p.data || !settings) return null;
+  const s = settings, X = meta.dims[p.x], Y = meta.dims[p.y], F = meta.dims[p.fixed];
+  const g = geometry(p), [u0, u1] = p.zoom?.u ?? viewRange(X, s.limit), [v0, v1] = p.zoom?.v ?? viewRange(Y, s.limit);
+  const shown = compareShown(), split = splitLayout(u0, u1, v0, v1);
+  const images = [];
+  for (const [k, part] of split.parts) {
+    const layer = layerOf(p, k), dims = k ? slots[k - 1].meta.dims : meta.dims;
+    if (!layer.data) continue;
+    const ex = dims[p.x].edges, ey = dims[p.y].edges;
+    images.push({ href: figureImage(layerImage(layer, colorsOf(s, k))), cols: layer.data.cols, rows: layer.data.rows, x: [ex[0], ex.at(-1)], y: [ey[0], ey.at(-1)], clip: part });
+  }
+  const bars = (s.ranges ? split.parts.map(([k]) => k) : [0]).map((k) => {
+    const r = colorsOf(s, k);
+    return { scale: { scale: s.scale, min: r.min, max: r.max, soft: r.soft }, lut: LUTS[s.cmap], letter: shown && s.ranges ? LETTERS[k] : '' };
+  });
+  const d = layerOf(p, shownIndex()).data ?? p.data, grid = gridSwitch(meta.dims);
+  const files = split.parts.map(([k]) => `${LETTERS[k]} ${k ? slots[k - 1].name : sourceName}`);
+  const scaleText = bars.map((b) => `${b.letter ? `${b.letter}: ` : ''}${s.scale}, vmin ${b.scale.min}, vmax ${b.scale.max}${s.scale === 'asinh' ? `, softening ${b.scale.soft}` : ''}`).join('; ');
+  return {
+    plot: { lx: g.lx, ly: g.ly, cos: g.cos, equal: g.equal, u: [u0, u1], v: [v0, v1] },
+    xLabel: withUnits(X), yLabel: withUnits(Y), images, missing: MISSING,
+    splitLines: split.lines, tags: shown ? split.parts.map(([k, , corner]) => ({ letter: LETTERS[k], corner })) : [], bars,
+    defaultTitle: `${F.label} = ${fmt(d.center)}`,
+    defaultLabel: quantityLabel(meta.quantity, meta.signed),
+    grid: { show: s.grid, label: grid.label },
+    fileStem: `${shownStem()}_${X.label}${Y.label}_${F.label}=${d.center}_figure`,
+    description: `NeXus Viewer figure. ${shown ? files.join(', ') : sourceName}. ${F.label} = ${fmt(d.center)}, slab ${fmt(d.slab[0])} to ${fmt(d.slab[1])}${symmetryNote(d)}${mask ? ` · mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : ''}. Color scale ${scaleText}; colormap ${s.cmap}.`,
+  };
+}
+const figureUI = setupFigure({ base: figureBase, download });
 
 // ---- Symmetry --------------------------------------------------------------------------
 
