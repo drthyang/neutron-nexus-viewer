@@ -114,6 +114,12 @@ export function alignDims(info, order) {
   return { ...info, keep, shape: keep.map((a) => info.storageShape[a]), dims: at.map((i) => info.dims[i]) };
 }
 
+/** What the signal holds, from its long_name and units attributes ({ name, units }), or null without either. */
+function quantityOf(signal) {
+  const name = str(attr(signal, 'long_name')) || '', units = str(attr(signal, 'units')) || '';
+  return name || units ? { name, units } : null;
+}
+
 function describeNXdata(group, path) {
   const keys = group.keys();
   let name = str(attr(group, 'signal'));
@@ -180,6 +186,7 @@ function describeNXdata(group, path) {
   return {
     group: path,
     signal: join(path, name),
+    quantity: quantityOf(signal),
     mask,
     errors,
     dtype: signal.dtype,
@@ -230,6 +237,7 @@ function describeNebula(file) {
     return withCell({
       group: path,
       signal: join(path, 'data'),
+      quantity: quantityOf(signal),
       mask: sameShape('mask') ? { path: join(path, 'mask'), valid: true } : null,
       errors: sameShape('sigma') ? { path: join(path, 'sigma'), squared: false } : null,
       dtype: signal.dtype,
