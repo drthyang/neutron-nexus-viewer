@@ -48,6 +48,9 @@ CI runs the same tests on every push (`.github/workflows/test.yml`).
 | `js/rigaku-map-worker.js` | Module worker for the per-frame work of the reduction (sums, peak search, gridding), started by `rigaku-worker.js` |
 | `js/rigaku-pool.js` | The pool that drives those workers and returns their replies in task order |
 | `js/rigaku-ui.js` | The *Reduce Rigaku XRD* dialog |
+| `js/scale.js` | The color scale (asinh, linear, log), colorbar and axis ticks, shared by the views and the figure (pure functions) |
+| `js/figure.js` | The figure export: journal widths, the colorbar's ticks under each scale, the SVG layout in pt at a width in mm, and the PNG's dpi (pure functions) |
+| `js/figure-ui.js` | The *Figure* dialog: options, preview, and the PNG drawn from the SVG at 600 dpi |
 | `js/view3d.js` | three.js scene, loaded when the 3-D view opens |
 | `js/colormaps.js` | Colormap lookup tables (generated) |
 | `agent/` | The agent tools and the MCP server (Node only, not loaded by the page): `index.js` is the registry, `workspace.js` holds the open volumes, `tools/` the tools, `png.js` draws slices for a model, `server.js` and `main.js` serve them on stdio. See [AGENT.md](AGENT.md) |
@@ -67,6 +70,13 @@ These scripts need numpy and h5py, and matplotlib for the colormaps:
 ```bash
 python3 -m http.server 8000 &
 node tools/make_screenshot.mjs http://localhost:8000/?demo docs/screenshot.png
+```
+
+`tools/check_figure.mjs` checks the figure export in a browser: it opens the example, exports the HK slice under each color scale and checks the colorbar's end labels against the view's vmin and vmax, the SVG's width in mm and the PNG's 600 dpi, then the compared datasets with own ranges on a phone-sized page. It needs Playwright, which is not a dependency here (`npm i --no-save playwright && npx playwright install`, or `PLAYWRIGHT` pointing at an installed `playwright-core`):
+
+```bash
+python3 -m http.server 8000 &
+node tools/check_figure.mjs http://localhost:8000/ figure-check webkit   # or chromium, firefox
 ```
 
 ## Dependencies
