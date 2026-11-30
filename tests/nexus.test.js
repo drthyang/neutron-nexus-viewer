@@ -209,3 +209,31 @@ test('cellFromUB recovers the cell from a Busing-Levy B matrix', () => {
   }
   assert.equal(cellFromUB([1, 2, 3, 2, 4, 6, 0, 0, 1]), null);
 });
+
+test('the signal quantity comes from its long_name and units attributes', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'nxv-q-')), path = join(dir, 'q.nxs');
+  try {
+    const f = new h5wasm.File(path, 'w');
+    const g = f.create_group('entry').create_group('data');
+    g.create_attribute('NX_class', 'NXdata');
+    g.create_attribute('signal', 'S');
+    g.create_attribute('axes', ['h', 'k', 'l']);
+    const s = g.create_dataset({ name: 'S', data: new Float32Array(27), shape: [3, 3, 3] });
+    s.create_attribute('long_name', 'Scattered intensity');
+    s.create_attribute('units', 'counts/monitor');
+    for (const a of ['h', 'k', 'l']) g.create_dataset({ name: a, data: new Float64Array([-1, 0, 1, 2]) });
+    f.close();
+    const file = new h5wasm.File(path, 'r');
+    try {
+      assert.deepEqual(describeFile(file).quantity, { name: 'Scattered intensity', units: 'counts/monitor' });
+    } finally {
+      file.close();
+    }
+    assert.equal(open('nxdata_small.h5').info.quantity, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
