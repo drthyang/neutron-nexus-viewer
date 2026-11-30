@@ -1,6 +1,7 @@
 import { COLORMAPS } from './colormaps.js';
 import { cutAxis, cutBand, cutCrossing, cutEdges } from './cut.js';
 import { exportPlan } from './export.js';
+import { colorTicks, fmtValue, niceStep, niceTicks, scaler } from './scale.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
 import { distinctParts, nameStart } from './names.js';
 import { DOUBLE_TAP_MS, tapTracker } from './gestures.js';
@@ -123,27 +124,6 @@ const mb = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e8 ? 1 : 0)} MB`;
 const pct = (x) => `${(100 * x).toFixed(x < 0.01 ? 2 : 1)}%`;
 const withUnits = (dim) => (dim.units ? `${dim.label} (${dim.units})` : dim.label);
 const escapeHTML = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-
-function fmtValue(v) {
-  if (v === 0) return '0';
-  const a = Math.abs(v);
-  const s = a >= 1e5 || a < 1e-3 ? v.toExponential(1).replace(/\.0e/, 'e').replace('e+', 'e') : String(sig(v, 3));
-  return s.replace('-', '−');
-}
-
-function niceStep(raw) {
-  const p = 10 ** Math.floor(Math.log10(raw));
-  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw * 0.999);
-}
-
-function niceTicks(lo, hi, count = 5, fixedStep = null) {
-  const raw = (hi - lo) / count;
-  if (!(raw > 0)) return [];
-  const step = fixedStep ?? niceStep(raw);
-  const out = [];
-  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(roundTo(k * step, step / 100));
-  return out;
-}
 
 // ---- Small widgets -------------------------------------------------------------
 
@@ -1464,16 +1444,6 @@ function readSettings() {
 /** The settings that color dataset k (0 for A): with its own color limits, or the shared ones. */
 const colorsOf = (s, k) => (s.ranges?.[k] ? { ...s, ...s.ranges[k] } : s);
 
-function scaler(s) {
-  const f = s.scale === 'asinh' ? (v) => Math.asinh(v / s.soft) : s.scale === 'log' ? Math.log10 : (v) => v;
-  const lo = f(s.min), span = f(s.max) - lo;
-  return (v) => {
-    if (s.scale === 'log' && v <= 0) return 0;
-    const t = (f(v) - lo) / span;
-    return t < 0 ? 0 : t > 1 ? 1 : t;
-  };
-}
-
 /** The automatic color limits { min, max, soft } of the values in some slice layers. */
 function autoLimits(layers, signed) {
   // Signed data (a ΔPDF) uses the magnitudes of all values, on a range symmetric about 0.
@@ -1595,17 +1565,6 @@ function showRangeControls() {
   $('vknob').title = `Saturation: vmax of ${of} on a log scale, from about 1/30 to 30 times Auto's in the middle. Left saturates more; arrow keys step it, Auto resets it`;
   $('soft-wrap').title = `Asinh softening${own ? ` of ${LETTERS[rangeK]}'s range` : ''}: values below it are shown nearly linearly`;
   $('auto').title = `vmin 0, vmax at the 97th percentile and softening at the median of positive values in ${own ? 'each dataset\'s own' : 'the current'} slices`;
-}
-
-function colorTicks(s) {
-  const lo = s.min, hi = s.max;
-  if (s.scale === 'linear') return niceTicks(lo, hi, 4);
-  const out = [];
-  if (s.scale === 'asinh' && lo <= 0 && hi >= 0) out.push(0);
-  const top = Math.ceil(Math.log10(Math.max(Math.abs(lo), Math.abs(hi))));
-  const bottom = s.scale === 'log' ? Math.floor(Math.log10(lo)) : Math.floor(Math.log10(s.soft));
-  for (let k = bottom; k <= top; k++) for (const v of [10 ** k, -(10 ** k)]) if (v >= lo && v <= hi) out.push(v);
-  return out.sort((a, b) => a - b);
 }
 
 function paintColorbar() {
