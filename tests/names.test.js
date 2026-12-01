@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { distinctParts, nameStart } from '../js/names.js';
+import { axisWord, distinctParts, nameStart, sliceName } from '../js/names.js';
 
 test('compared files are labelled by the words that differ', () => {
   assert.deepEqual(distinctParts(['demo_300K.nxs', 'demo_10K.nxs']), ['300K', '10K']);
@@ -53,4 +53,29 @@ test('a name that does not fit keeps its start', () => {
   // Never cut at the start, and nothing when not even one character fits.
   assert.ok(!nameStart('demo_300K.nxs', upTo(6)).startsWith('…'));
   assert.equal(nameStart('demo_300K.nxs', upTo(1)), '');
+});
+
+test('an axis label as a word of a file name', () => {
+  assert.deepEqual(['H', '[H,H,0]', '[-K,K,0]', '[H, 0.5H, 0]', '[−K,K,0]', 'x', 'Q_x'].map(axisWord), ['H', 'HH0', '-KK0', 'H0.5H0', '-KK0', 'x', 'Q_x']);
+});
+
+test("a slice's file name: the dataset, the plane, the cut, and the region when it is not the whole plane", () => {
+  const axis = (label, lo, hi) => ({ label, edges: Float64Array.of(lo, 0, hi) });
+  const hkl = [axis('H', -12.0125, 12.0125), axis('K', -12.0125, 12.0125), axis('L', -5, 5)];
+  const whole = { u: [-12.0125, 12.0125], v: [-12.0125, 12.0125] };
+  const name = (center, region = whole) => sliceName('demo_300K', hkl, center, region);
+  assert.deepEqual([0, -1.5, 0.1 + 0.2, -0].map((c) => name(c)), ['demo_300K_HK_L0', 'demo_300K_HK_L-1.5', 'demo_300K_HK_L0.3', 'demo_300K_HK_L0']);
+  // Different regions have different names: one axis cut, both, and fractions.
+  assert.equal(name(0, { u: [-10, 10], v: [-10, 10] }), 'demo_300K_HK_L0_H-10to10_K-10to10');
+  assert.equal(name(0, { ...whole, v: [-0.5, 2.25] }), 'demo_300K_HK_L0_K-0.5to2.25');
+  // The whole plane typed in the region's fields, with their 6 digits, is still the whole plane; one end less is not.
+  const third = axis('H', -10 / 3, 10 / 3);
+  assert.equal(sliceName('s', [third, hkl[1], hkl[2]], 0, { ...whole, u: [-3.33333, 3.33333] }), 's_HK_L0');
+  assert.equal(name(0, { ...whole, u: [-12.0125, 12] }), 'demo_300K_HK_L0_H-12.0125to12');
+  // Axes of more than one letter are set apart from each other and from their numbers.
+  const hh = [axis('[H,H,0]', -4, 4), axis('L', -4, 4), axis('[-K,K,0]', -1, 1)];
+  assert.equal(sliceName('s', hh, 0, { u: [-4, 4], v: [-4, 4] }), 's_HH0_L_-KK0_0');
+  assert.equal(sliceName('s', hh, 0.25, { u: [-2, 2], v: [-1, 1] }), 's_HH0_L_-KK0_0.25_HH0_-2to2_L-1to1');
+  // Nothing but letters, digits, "_", "-" and ".", and no runs of "_".
+  for (const n of [name(-1.5, { u: [-10, 10], v: [0, 1] }), sliceName('s', hh, 0.25, { u: [-2, 2], v: [-1, 1] })]) assert.match(n, /^(?!.*__)[\w.-]+$/);
 });

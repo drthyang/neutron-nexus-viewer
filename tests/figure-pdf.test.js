@@ -137,8 +137,8 @@ test('PDF: the slice is one RGB image of size × dpi, not interpolated; every li
   // Line widths set in the page: 0.5 (and the grid's dark halo at 1).
   const content = extractContent(doc), widths = [...content.matchAll(/([\d.]+) w\b/g)].map((m) => Number(m[1]));
   assert.ok(widths.length > 5);
-  // Fills set 0; every stroke is 0.5 pt (the HKL grid's dark halo 1 pt, the light edge of inward ticks 1.5 pt).
-  assert.deepEqual([...new Set(widths)].filter((w) => w > 0).sort(), [0.5, 1, 1.5]);
+  // Fills set 0; every stroke is 0.5 pt (the HKL grid's dark halo 1 pt).
+  assert.deepEqual([...new Set(widths)].filter((w) => w > 0).sort(), [0.5, 1]);
   assert.ok(bytes.length < 2e6);
 });
 

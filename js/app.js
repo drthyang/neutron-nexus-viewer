@@ -6,7 +6,7 @@ import { datasetId } from './production-state.js';
 import { setupProduction } from './production-ui.js';
 import { colorTicks, fmtValue, niceStep, niceTicks, scaler } from './scale.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
-import { distinctParts, nameStart } from './names.js';
+import { axisWord, distinctParts, nameStart, sliceName } from './names.js';
 import { DOUBLE_TAP_MS, tapTracker } from './gestures.js';
 import { cartesianBasis, isDirect, nominalCell, planeGeometry, reciprocalMetric } from './nexus.js';
 import { parseBins, powderPlan, qExtent } from './powder.js';
@@ -2078,7 +2078,8 @@ function savePNG(p) {
   const extra = settings.ranges && compareShown() === 'split' ? BAR_STEP * readyOthers().length : 0;
   draw(p, out, Math.max(p.canvas.clientWidth / s, 480) + extra, Math.max(p.canvas.clientHeight / s, 360) + 24, 3, true);
   const X = meta.dims[p.x], Y = meta.dims[p.y], F = meta.dims[p.fixed];
-  out.toBlob((blob) => download(blob, `${shownStem()}_${X.label}${Y.label}_${F.label}=${p.data.center}.png`));
+  const name = sliceName(shownStem(), [X, Y, F], p.data.center, { u: p.zoom?.u ?? viewRange(X, settings.limit), v: p.zoom?.v ?? viewRange(Y, settings.limit) });
+  out.toBlob((blob) => download(blob, `${name}.png`));
 }
 
 /** File names of what the views show: one dataset, or all of them (see setStem). */
@@ -2141,7 +2142,7 @@ function productionBase(key, region = null) {
     defaultTitle: `${F.label} = ${fmt(d.center)}`,
     defaultLabel: quantityLabel(meta.quantity, meta.signed),
     grid: { show: s.grid, label: grid.label },
-    fileStem: `${shownStem()}_${X.label}${Y.label}_${F.label}=${d.center}_figure`,
+    fileStem: `${sliceName(shownStem(), [X, Y, F], d.center, { u: [u0, u1], v: [v0, v1] })}_figure`,
     description: `NeXus Viewer figure. ${shown ? files.join(', ') : sourceName}. ${F.label} = ${fmt(d.center)}, slab ${fmt(d.slab[0])} to ${fmt(d.slab[1])}${symmetryNote(d)}${mask ? ` · mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : ''}. Color scale ${scaleText}; colormap ${s.cmap}.`,
   };
 }
@@ -3633,8 +3634,8 @@ function cutPath() {
   return { axis, path: `(${[0, 1, 2].map(term).join(', ')})` };
 }
 
-/** The cut's path for file names: H_0_1, H_-H+1_0. */
-const cutFileName = () => cutPath().path.replace(/[()\s]/g, '').replace(/−/g, '-').replace(/,/g, '_');
+/** The cut's path for file names: H_0_1, H_-H+1_0, HH0_0_1 along an axis [H,H,0]. */
+const cutFileName = () => cutPath().path.replace(/\[[^\]]*\]/g, axisWord).replace(/[()\s]/g, '').replace(/−/g, '-').replace(/,/g, '_');
 
 /** Snap a point of slice p to the nearest voxel centre on each axis. */
 function snapToVoxel(p, [u, v]) {

@@ -285,27 +285,23 @@ export function layoutFigure(spec, measure = estimateWidth) {
   // on the bottom and top and level on the left and right. `to`: its direction (inward) from the edge, on the page.
   const upV = [corners[3][0] - corners[0][0], corners[3][1] - corners[0][1]], vLen = Math.hypot(...upV);
   const alongV = [upV[0] / vLen, upV[1] / vLen];
-  // Inward ticks lie on the slice: a light edge keeps the black ones in sight on dark data (not at a corner, on the frame).
-  const edgeSegs = [], isEnd = (t, lo, hi) => Math.min(Math.abs(t - lo), Math.abs(t - hi)) < 1e-9 * (hi - lo);
-  const tickAt = (side, [a, b], to, outward, atCorner) => {
+  const tickAt = (side, [a, b], to, outward) => {
     if (!ticksOn[side]) return;
-    const [dx, dy] = inward ? to : outward, seg = [[a, b], [a + tick * dx, b + tick * dy]];
-    tickSegs.push(seg);
-    if (inward && !atCorner) edgeSegs.push(seg);
+    const [dx, dy] = inward ? to : outward;
+    tickSegs.push([[a, b], [a + tick * dx, b + tick * dy]]);
   };
   for (const t of xTicks) {
     const [a, b] = P(t, v0);
-    tickAt('bottom', [a, b], alongV, [0, 1], isEnd(t, u0, u1));
-    tickAt('top', P(t, v1), [-alongV[0], -alongV[1]], [0, -1], isEnd(t, u0, u1));
+    tickAt('bottom', [a, b], alongV, [0, 1]);
+    tickAt('top', P(t, v1), [-alongV[0], -alongV[1]], [0, -1]);
     if (xLabels.has(t)) labels.push(text([{ text: tickText(t) }], a, b + out.bottom + xPad + 0.72 * f, { anchor: 'middle' }));
   }
   for (const t of yTicks) {
     const [a, b] = P(u0, t);
-    tickAt('left', [a, b], [1, 0], [-1, 0], isEnd(t, v0, v1));
-    tickAt('right', P(u1, t), [-1, 0], [1, 0], isEnd(t, v0, v1));
+    tickAt('left', [a, b], [1, 0], [-1, 0]);
+    tickAt('right', P(u1, t), [-1, 0], [1, 0]);
     if (yLabels.has(t)) labels.push(text([{ text: tickText(t) }], a - out.left - pad, b + 0.36 * f, { anchor: 'end' }));
   }
-  if (edgeSegs.length) axes.push({ t: 'segs', cls: 'tick-edges', segs: edgeSegs, stroke: '#ffffff', opacity: 0.85, width: 3 * lw });
   axes.push({ t: 'poly', cls: 'frame', pts: corners, stroke: '#000000', width: lw });
   axes.push({ t: 'segs', cls: 'ticks', segs: tickSegs, stroke: '#000000', width: lw });
   axes.push({ t: 'g', cls: 'tick-labels', items: labels });
