@@ -52,6 +52,7 @@ CI runs the same tests on every push (`.github/workflows/test.yml`).
 | `js/figure.js` | The figure for publication: journal widths, the layout of a region on a page in mm as a display list in pt (axes, ticks, text, the HKL grid, the colorbar right or on top with its ticks under each scale and its colours entry for entry with the image), the slice's raster at a dpi (nearest neighbour from the bins), the SVG, and the PNG's dpi (pure functions) |
 | `js/figure-pdf.js` | The same display list as a PDF with pdf-lib: the page in pt, the fonts embedded, the slice an image not to be interpolated |
 | `js/production-ui.js` | The *Production* tab: the preview, the settings (kept for the session), the SVG and PNG made ahead of the click, and the PDF with its tools and fonts loaded from jsDelivr on the first *Prepare PDF* |
+| `js/production-state.js` | What the *Production* tab keeps: the numbers typed in its fields (an empty one is none), and the dataset and slice a typed region or title belongs to |
 | `js/view3d.js` | three.js scene, loaded when the 3-D view opens |
 | `js/colormaps.js` | Colormap lookup tables (generated) |
 | `agent/` | The agent tools and the MCP server (Node only, not loaded by the page): `index.js` is the registry, `workspace.js` holds the open volumes, `tools/` the tools, `png.js` draws slices for a model, `server.js` and `main.js` serve them on stdio. See [AGENT.md](AGENT.md) |
