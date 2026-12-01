@@ -1,5 +1,6 @@
 {
   "name": "neutron-nexus-viewer",
+  "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
   "description": "Static browser viewer for reciprocal-space slices of 3-D neutron and X-ray scattering histograms",
