@@ -330,16 +330,11 @@ test('ticks out: beyond the edges chosen, on the page, clear of the numbers and 
   }
 });
 
-test('inward ticks have a light edge under them, except on the frame\'s corners; outward ones none', () => {
-  for (const plot of PLANES) {
-    const L = layoutFigure(spec({ plot, ticks: { right: true } })), ticks = find(L.items, (it) => it.cls === 'ticks'), edges = find(L.items, (it) => it.cls === 'tick-edges');
-    assert.deepEqual([ticks.stroke, ticks.width, edges.stroke, edges.width], ['#000000', 0.5, '#ffffff', 1.5]);
-    const corner = ([a]) => L.frame.corners.some(([x, y]) => Math.hypot(a[0] - x, a[1] - y) < 1e-6);
-    assert.deepEqual(edges.segs, ticks.segs.filter((s) => !corner(s)));
-    // Under the frame and the ticks.
-    const order = find(L.items, (it) => it.id === 'axes').items.map((it) => it.cls);
-    assert.deepEqual(order.slice(0, 3), ['tick-edges', 'frame', 'ticks']);
-    assert.equal(find(layoutFigure(spec({ plot, ticks: { direction: 'out' } })).items, (it) => it.cls === 'tick-edges'), null);
+test('ticks are plain black lines, in or out: the frame and they are all that is drawn before the numbers', () => {
+  for (const plot of PLANES) for (const direction of ['in', 'out']) {
+    const L = layoutFigure(spec({ plot, ticks: { direction, right: true } })), ticks = find(L.items, (it) => it.cls === 'ticks');
+    assert.deepEqual([ticks.stroke, ticks.width, ticks.opacity], ['#000000', 0.5, undefined]);
+    assert.deepEqual(find(L.items, (it) => it.id === 'axes').items.map((it) => it.cls).slice(0, 3), ['frame', 'ticks', 'tick-labels']);
   }
 });
 

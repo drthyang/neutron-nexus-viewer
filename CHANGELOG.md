@@ -19,6 +19,11 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 - **Production tab: what it opens with.** No journal and a default style: 9 pt tick labels, 10 pt titles, 0.5 pt lines,
   ticks in on the bottom, top and left. It was Nature's single column, 7 pt text and outward ticks on the bottom and
   left. The width is still 89 mm, and a journal still sets its own text size.
+- **Production tab: plain black ticks.** Inward ticks have no light edge under them, so they are harder to see where the
+  slice is dark.
+- **Names of saved slices and figures**: the dataset, the plane, the fixed axis and its value, and the region along an
+  axis not shown whole, like `demo_300K_HK_L0_H-10to10_K-10to10_figure.svg`. Regions of one slice had the same name
+  before. There is no `=`, and an axis like [H,H,0] is `HH0`, in the names of line cuts too.
 
 ### Removed
 

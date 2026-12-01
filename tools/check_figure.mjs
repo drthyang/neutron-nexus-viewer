@@ -36,8 +36,11 @@ const check = (ok, what) => {
 const PT_PER_MM = 72 / 25.4;
 
 const filesReady = (page) => page.waitForFunction(() => !document.getElementById('pr-svg').disabled && !document.getElementById('pr-png').disabled, null, { timeout: 120000 });
+/** The name the page gave the last file saved. */
+let savedAs = '';
 async function save(page, id, file) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click(id)]);
+  savedAs = dl.suggestedFilename();
   await dl.saveAs(join(out, file));
   return readFileSync(join(out, file));
 }
@@ -94,6 +97,7 @@ try {
   await filesReady(page);
   const svg = (await save(page, '#pr-svg', 'hk_H-10to10_1200dpi.svg')).toString('utf8');
   const heightMm = Number(svgAttr(svg, 'height').replace('mm', ''));
+  check(savedAs === 'demo_300K_HK_L0_H-10to10_K-10to10_figure.svg', `the file's name has the dataset, plane, cut and region: ${savedAs}`);
   const png = await save(page, '#pr-png', 'hk_H-10to10_1200dpi.png'), info = pngInfo(png);
   check(info.dpi === 1200 && info.width === Math.round((89 / 25.4) * 1200) && Math.abs(info.height - (heightMm / 25.4) * 1200) <= 1,
     `PNG ${info.width} × ${info.height} px at ${info.dpi} dpi (89 × ${heightMm} mm)`);
@@ -237,6 +241,8 @@ try {
 
   // ---- Ticks ----
   const tickPath = async (file) => { await filesReady(page); return (await save(page, '#pr-svg', file)).toString('utf8').match(/<path class="ticks" d="([^"]*)"/)?.[1].match(/M/g)?.length ?? 0; };
+  const inwardAxes = (await save(page, '#pr-svg', 'ticks_plain.svg')).toString('utf8').match(/<g id="axes"[\s\S]*?<path class="ticks"[^>]*>/)?.[0] ?? '';
+  check(/<path class="ticks"/.test(inwardAxes) && (inwardAxes.match(/<path /g) ?? []).length === 1 && !/opacity|#ffffff/i.test(inwardAxes), 'ticks in: plain black lines, nothing drawn under them');
   const three = await tickPath('ticks_in.svg');
   await page.click('#pr-tick-sides button[data-value="right"]');
   const four = await tickPath('ticks_in_right.svg');
@@ -246,7 +252,7 @@ try {
   await page.click('#pr-tick-dir button[data-value="out"]');
   await filesReady(page);
   const outward = (await save(page, '#pr-svg', 'ticks_out.svg')).toString('utf8');
-  check(!/tick-edges/.test(outward) && /<path class="ticks"/.test(outward), 'ticks out: no light edge under them');
+  check(/<path class="ticks"/.test(outward), 'ticks out');
   check(await page.evaluate(() => !document.getElementById('pr-style').disabled), 'a style of its own can be reset');
   await page.click('#pr-style');
   check(await tickPath('ticks_default.svg') === three && await page.evaluate(() => document.getElementById('pr-style').disabled), 'Default style: the ticks as before, and the button is off');
