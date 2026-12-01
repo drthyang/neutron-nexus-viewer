@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { datasetId, fieldNumber, fieldText, regionKey, titleKey } from '../js/production-state.js';
+
+test('an empty field is no number, not 0', () => {
+  for (const text of ['', ' ', '\t']) assert.ok(Number.isNaN(fieldNumber(text)), JSON.stringify(text));
+  assert.equal(fieldNumber('0'), 0);
+  assert.equal(fieldNumber('-10'), -10);
+  assert.equal(fieldNumber(' 2.5 '), 2.5);
+  assert.ok(Number.isNaN(fieldNumber('abc')));
+});
+
+test('a field that was empty stays empty when its region is stored and read again', () => {
+  const stored = JSON.parse(JSON.stringify({ u: [fieldNumber(''), 10] }));
+  assert.deepEqual(stored.u.map(fieldText), ['', '10']);
+  assert.equal(fieldText(0), '0');
+  assert.equal(fieldText(-5.05), '-5.05');
+  assert.equal(fieldText(0.1 + 0.2), '0.3');
+});
+
+const stats = (over = {}) => ({ valid: 632043, min: 0, max: 590.25, ...over });
+const t300 = datasetId('demo_300K.nxs', 1500000, stats()), t10 = datasetId('demo_10K.nxs', 1500000, stats({ max: 801.5 }));
+
+test('a dataset is told from another of the same name and size, and known when opened again', () => {
+  assert.equal(datasetId('volume.nxs', 100, stats()), datasetId('volume.nxs', 100, stats()));
+  // 300K/volume.nxs and 10K/volume.nxs on one grid: only the intensities differ.
+  assert.notEqual(datasetId('volume.nxs', 100, stats()), datasetId('volume.nxs', 100, stats({ max: 801.5 })));
+  assert.notEqual(datasetId('volume.nxs', 100, stats()), datasetId('volume.nxs', 101, stats()));
+  assert.notEqual(datasetId('volume.nxs', 100, stats()), datasetId('other.nxs', 100, stats()));
+});
+
+test('a typed region belongs to file A and the slice: the same for A, B and both, gone with another file', () => {
+  const alone = regionKey({ a: t300, shown: [t300] }, 'hk');
+  assert.equal(regionKey({ a: t300, shown: [t300, t10] }, 'hk'), alone);
+  assert.equal(regionKey({ a: t300, shown: [t10] }, 'hk'), alone);
+  assert.notEqual(regionKey({ a: t300, shown: [t300] }, 'hl'), alone);
+  assert.notEqual(regionKey({ a: t10, shown: [t10] }, 'hk'), alone);
+});
+
+test('a typed title belongs to the datasets shown, in order, and the slice', () => {
+  const alone = titleKey({ a: t300, shown: [t300] }, 'hk');
+  assert.notEqual(titleKey({ a: t10, shown: [t10] }, 'hk'), alone);
+  // Compared: B alone and both have titles of their own, though A is the same file.
+  assert.notEqual(titleKey({ a: t300, shown: [t10] }, 'hk'), alone);
+  assert.notEqual(titleKey({ a: t300, shown: [t300, t10] }, 'hk'), alone);
+  // A and B exchanged: a title "a: 300 K, b: 10 K" would be wrong.
+  assert.notEqual(titleKey({ a: t10, shown: [t10, t300] }, 'hk'), titleKey({ a: t300, shown: [t300, t10] }, 'hk'));
+  assert.notEqual(titleKey({ a: t300, shown: [t300] }, 'kl'), alone);
+  // The same dataset under another letter keeps its title.
+  assert.equal(titleKey({ a: t10, shown: [t300] }, 'hk'), alone);
+});

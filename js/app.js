@@ -2,6 +2,7 @@ import { COLORMAPS } from './colormaps.js';
 import { cutAxis, cutBand, cutCrossing, cutEdges } from './cut.js';
 import { exportPlan } from './export.js';
 import { quantityLabel } from './figure.js';
+import { datasetId } from './production-state.js';
 import { setupProduction } from './production-ui.js';
 import { colorTicks, fmtValue, niceStep, niceTicks, scaler } from './scale.js';
 import { modKeyCap, setupGestureCard } from './gesture-card.js';
@@ -2130,11 +2131,13 @@ function productionBase(key, region = null) {
   });
   const d = layerOf(p, shownIndex()).data ?? p.data, grid = gridSwitch(meta.dims);
   const files = split.parts.map(([k]) => `${LETTERS[k]} ${k ? slots[k - 1].name : sourceName}`);
+  const idOf = (k) => (k ? datasetId(slots[k - 1].name, slots[k - 1].size, slots[k - 1].meta.stats) : datasetId(sourceName, sourceSize, meta.stats));
   const scaleText = bars.map((b) => `${b.letter ? `${b.letter}: ` : ''}${s.scale}, vmin ${b.scale.min}, vmax ${b.scale.max}${s.scale === 'asinh' ? `, softening ${b.scale.soft}` : ''}`).join('; ');
   return {
     plot: { lx: g.lx, ly: g.ly, cos: g.cos, equal: g.equal, u: [u0, u1], v: [v0, v1] }, view,
     axes: { x: withUnits(X), y: withUnits(Y) }, xLabel: withUnits(X), yLabel: withUnits(Y), layers, missing: MISSING,
     splitLines: split.lines, tags: shown ? split.parts.map(([k, , corner]) => ({ letter: LETTERS[k], corner })) : [], bars,
+    datasets: { a: idOf(0), shown: shown ? split.parts.map(([k]) => idOf(k)) : [idOf(0)] },
     defaultTitle: `${F.label} = ${fmt(d.center)}`,
     defaultLabel: quantityLabel(meta.quantity, meta.signed),
     grid: { show: s.grid, label: grid.label },

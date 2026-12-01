@@ -10,6 +10,7 @@ import {
   DPI, FONT_PT, FONTS, figureSVG, HEIGHT_MM, JOURNALS, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, WIDTH_MM, withPngDpi,
 } from './figure.js';
 import { figurePDF } from './figure-pdf.js';
+import { fieldNumber, fieldText, regionKey, titleKey } from './production-state.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'nxv-production';
@@ -37,13 +38,13 @@ const MAX_PIXELS = IOS ? 16_000_000 : 120_000_000;
 
 const fmtLen = (x) => String(Number(x.toFixed(2)));
 const fmtMm = (x) => String(Number(x.toFixed(1)));
-const fmtField = (x) => String(Number(Number(x).toPrecision(6)));
 
 const DEFAULTS = {
   slice: null, journal: 'nature-1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
   fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, colorbarPosition: 'right',
   dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
-  // Per slice: { u: [lo, hi], v: [lo, hi] } typed by the user; titles; colorbar labels per quantity.
+  // Typed by the user: { u: [lo, hi], v: [lo, hi] } per file and slice (regionKey), titles per
+  // datasets shown and slice (titleKey), colorbar labels per quantity.
   regions: {}, titles: {}, labels: {},
 };
 
@@ -53,7 +54,8 @@ const DEFAULTS = {
  * - base(key): the slice as the view shows it (figure.js's spec without the tab's
  *   choices: plot geometry, labels, bars, splitLines, tags, missing, grid { show, label },
  *   layers for rasterize(), view { u, v } (the visible range), axes { x, y } (names with
- *   units), defaultTitle, defaultLabel, fileStem, description), or null without data
+ *   units), datasets { a, shown } (datasetId of A and of the datasets shown), defaultTitle,
+ *   defaultLabel, fileStem, description), or null without data
  * - download(blob, name); setMode(production: boolean)
  * Returns { open(key), refresh(), active() }.
  */
@@ -62,6 +64,8 @@ export function setupProduction(hooks) {
   try { state = { ...state, ...JSON.parse(sessionStorage.getItem(KEY)) }; } catch { /* storage unavailable */ }
   let active = false, base = null, layout = null, job = 0, previewTimer = 0, exportTimer = 0, zoom = 'fit';
   let files = { svg: null, png: null, pdf: null }, pdfWanted = false, pdfLibs = null;
+  // Where the region and title in the fields are kept: those of the datasets and slice they were filled for.
+  let fields = { region: null, title: null };
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
 
   // ---- controls ----
@@ -110,13 +114,32 @@ export function setupProduction(hooks) {
 
   /** The region fields for the slice (its typed region, else the visible range). */
   function showRegion() {
-    const r = state.regions[state.slice] ?? base.view;
+    const typed = state.regions[fields.region], r = typed ?? base.view;
     $('pr-u-name').textContent = base.axes.x;
     $('pr-v-name').textContent = base.axes.y;
-    $('pr-u0').value = fmtField(r.u[0]); $('pr-u1').value = fmtField(r.u[1]);
-    $('pr-v0').value = fmtField(r.v[0]); $('pr-v1').value = fmtField(r.v[1]);
-    $('pr-region-view').disabled = !state.regions[state.slice];
+    $('pr-u0').value = fieldText(r.u[0]); $('pr-u1').value = fieldText(r.u[1]);
+    $('pr-v0').value = fieldText(r.v[0]); $('pr-v1').value = fieldText(r.v[1]);
+    $('pr-region-view').disabled = !typed;
   }
+
+  /** The fields that depend on the slice and its datasets: the region, the title, and the colorbar label for its quantity. */
+  function fillFields() {
+    fields = { region: regionKey(base.datasets, state.slice), title: titleKey(base.datasets, state.slice) };
+    showRegion();
+    $('pr-title-text').value = state.titles[fields.title] ?? base.defaultTitle;
+    $('pr-cbar-label').value = state.labels[base.defaultLabel] ?? base.defaultLabel;
+    $('pr-grid').checked = state.grid ?? base.grid.show;
+    $('pr-grid-label').textContent = base.grid.label;
+  }
+
+  /** Whether the fields are those of `base`'s datasets and slice (a file opened or a dataset shown since changes them). */
+  const fieldsAreCurrent = () => fields.region === regionKey(base.datasets, state.slice) && fields.title === titleKey(base.datasets, state.slice);
+
+  /** The region in the fields; an empty field is NaN. */
+  const typedRegion = () => {
+    const num = (id) => fieldNumber($(id).value);
+    return { u: [num('pr-u0'), num('pr-u1')], v: [num('pr-v0'), num('pr-v1')] };
+  };
 
   const note = (id, msg, kind = '') => {
     $(id).textContent = msg;
@@ -126,8 +149,7 @@ export function setupProduction(hooks) {
 
   /** The tab's choices, checked: the figure spec's own part. Throws with a message for the panel. */
   function choices() {
-    const num = (id) => Number($(id).value);
-    const r = { u: [num('pr-u0'), num('pr-u1')], v: [num('pr-v0'), num('pr-v1')] };
+    const r = typedRegion();
     for (const [k, name] of [['u', base.axes.x], ['v', base.axes.y]]) {
       if (!r[k].every(Number.isFinite)) throw new Error(`Give ${name} a minimum and a maximum.`);
       if (!(r[k][0] < r[k][1])) throw new Error(`${name}: the minimum must be below the maximum.`);
@@ -199,6 +221,7 @@ export function setupProduction(hooks) {
       note('pr-note', 'Waiting for the slice…');
       return;
     }
+    if (!fieldsAreCurrent()) fillFields();
     let c;
     try {
       c = choices();
@@ -388,18 +411,17 @@ export function setupProduction(hooks) {
   }
   $('pr-grid').addEventListener('change', () => { state.grid = $('pr-grid').checked; changed(); });
   $('pr-title-on').addEventListener('change', () => { state.titleOn = $('pr-title-on').checked; $('pr-title-text').hidden = !state.titleOn; changed(); });
-  $('pr-title-text').addEventListener('input', () => { state.titles[state.slice] = $('pr-title-text').value; changed(); });
+  $('pr-title-text').addEventListener('input', () => { if (fields.title) state.titles[fields.title] = $('pr-title-text').value; changed(); });
   $('pr-cbar-label').addEventListener('input', () => { if (base) state.labels[base.defaultLabel] = $('pr-cbar-label').value; changed(); });
   for (const id of ['pr-u0', 'pr-u1', 'pr-v0', 'pr-v1']) {
     $(id).addEventListener('input', () => {
-      const num = (x) => Number($(x).value);
-      state.regions[state.slice] = { u: [num('pr-u0'), num('pr-u1')], v: [num('pr-v0'), num('pr-v1')] };
+      if (fields.region) state.regions[fields.region] = typedRegion();
       $('pr-region-view').disabled = false;
       changed();
     });
   }
   $('pr-region-view').addEventListener('click', () => {
-    delete state.regions[state.slice];
+    delete state.regions[fields.region];
     if (base) showRegion();
     changed();
   });
@@ -430,13 +452,7 @@ export function setupProduction(hooks) {
     state.slice = key;
     seg($('pr-slice'), key);
     base = hooks.base(key);
-    if (base) {
-      showRegion();
-      $('pr-title-text').value = state.titles[key] ?? base.defaultTitle;
-      $('pr-cbar-label').value = state.labels[base.defaultLabel] ?? base.defaultLabel;
-      $('pr-grid').checked = state.grid ?? base.grid.show;
-      $('pr-grid-label').textContent = base.grid.label;
-    }
+    if (base) fillFields();
     update();
   }
 
@@ -466,12 +482,12 @@ export function setupProduction(hooks) {
     if (!active) return;
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
-      const had = !!base;
       base = state.slice ? hooks.base(state.slice) : null;
-      if (base && (!had || !state.regions[state.slice])) {
-        showRegion();
-        if (!had) select(state.slice);
-      }
+      if (base && !fieldsAreCurrent()) {
+        // Another file, or other datasets shown: its slices and its fields.
+        showSlices();
+        fillFields();
+      } else if (base && !state.regions[fields.region]) showRegion();
       update();
     }, 150);
   }
