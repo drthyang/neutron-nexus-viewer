@@ -4,17 +4,24 @@
 // colorbar right of or above the plot; the slice a raster at the chosen dpi,
 // nearest neighbour from the bins, and everything else vector. The SVG and PNG
 // are made ahead of the click, and the PDF once it has been asked for, so Save
-// downloads at once, as iOS Safari needs. Settings are kept for the session.
+// downloads at once, as iOS Safari needs. A journal chosen here sets its width and
+// text size and brings the lines and dpi inside its rules; what is then changed to
+// something outside them is named (journals.js). Settings are kept for the session.
 
 import {
-  DPI, FONT_PT, FONTS, figureSVG, HEIGHT_MM, JOURNALS, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, WIDTH_MM, withPngDpi,
+  DPI, FONT_PT, FONTS, figureSVG, HEIGHT_MM, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, WIDTH_MM, withPngDpi,
 } from './figure.js';
 import { figurePDF } from './figure-pdf.js';
+import {
+  CAP_HEIGHT, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
+} from './journals.js';
 import { fieldNumber, fieldText, regionKey, titleKey } from './production-state.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'nxv-production';
 const CUSTOM = 'custom';
+/** No journal: no widths, text size or rules of one. */
+const NONE = 'none';
 /** pdf-lib and its fontkit (UMD builds: they set window.PDFLib and window.fontkit), and the fonts the PDF embeds, pinned with their hashes. Keep the versions in step with package.json. */
 const CDN = 'https://cdn.jsdelivr.net/npm';
 const PDF_SCRIPTS = [
@@ -40,8 +47,8 @@ const fmtLen = (x) => String(Number(x.toFixed(2)));
 const fmtMm = (x) => String(Number(x.toFixed(1)));
 
 const DEFAULTS = {
-  slice: null, journal: 'nature-1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
-  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, colorbarPosition: 'right',
+  slice: null, journal: 'nature', column: 'nature-1', part: '1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
+  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, lineTyped: false, colorbarPosition: 'right',
   dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
   // Typed by the user: { u: [lo, hi], v: [lo, hi] } per file and slice (regionKey), titles per
   // datasets shown and slice (titleKey), colorbar labels per quantity.
@@ -62,6 +69,11 @@ const DEFAULTS = {
 export function setupProduction(hooks) {
   let state = { ...DEFAULTS };
   try { state = { ...state, ...JSON.parse(sessionStorage.getItem(KEY)) }; } catch { /* storage unavailable */ }
+  // A session from before the templates kept a column ('nature-1', or 'custom') as its journal.
+  if (state.journal !== NONE && !journalById(state.journal)) {
+    const known = sizeById(state.journal);
+    Object.assign(state, { journal: known?.journal.id ?? NONE, column: known?.size.id ?? CUSTOM, part: '1' });
+  }
   let active = false, base = null, layout = null, job = 0, previewTimer = 0, exportTimer = 0, zoom = 'fit';
   let files = { svg: null, png: null, pdf: null }, pdfWanted = false, pdfLibs = null;
   // Where the region and title in the fields are kept: those of the datasets and slice they were filled for.
@@ -69,9 +81,8 @@ export function setupProduction(hooks) {
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
 
   // ---- controls ----
-  const sel = $('pr-journal');
-  sel.innerHTML = [...JOURNALS.map((j) => `<option value="${j.id}">${j.label}, ${j.id.startsWith('nature') ? `${j.mm} mm` : `${j.mm / 10} cm`}</option>`),
-    `<option value="${CUSTOM}">Custom</option>`].join('');
+  const options = (list) => list.map(([value, label, disabled]) => `<option value="${value}"${disabled ? ' disabled' : ''}>${label}</option>`).join('');
+  $('pr-publisher').innerHTML = options([[NONE, 'None'], ...PUBLISHERS.map((p) => [p, p])]);
   $('pr-family').innerHTML = Object.entries(FONTS).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
   $('pr-dpi').innerHTML = [...DPI.choices.map((d) => `<option value="${d}">${d} dpi</option>`), `<option value="${CUSTOM}">Custom</option>`].join('');
   const seg = (el, value) => {
@@ -81,9 +92,60 @@ export function setupProduction(hooks) {
   const toUnit = (mm) => (state.unit === 'in' ? mm / MM_PER_IN : mm / 10);
   const fromUnit = (x) => (state.unit === 'in' ? x * MM_PER_IN : x * 10);
 
+  /** The journal, its column and the share of it: what can be chosen, and what is. */
+  function showJournal() {
+    const j = journalById(state.journal);
+    $('pr-publisher').value = j ? j.publisher : NONE;
+    for (const id of ['pr-journal', 'pr-column', 'pr-part']) $(id).closest('label').hidden = !j;
+    note('pr-journal-note', j ? j.note : '');
+    if (!j) return;
+    const list = journalsOf(j.publisher);
+    $('pr-journal').innerHTML = options(list.map((x) => [x.id, x.name]));
+    $('pr-journal').value = j.id;
+    $('pr-journal').disabled = list.length < 2;
+    $('pr-journal').title = j.name;
+    const typed = !j.sizes.some((s) => s.id === state.column);
+    $('pr-column').innerHTML = options([...(typed ? [[CUSTOM, 'Width typed']] : []), ...j.sizes.map((s) => [s.id, s.label])]);
+    $('pr-column').value = typed ? CUSTOM : state.column;
+    // A share of the column chosen (of the first when the width was typed); too narrow for a figure's lettering: not offered.
+    const size = j.sizes.find((s) => s.id === state.column) ?? j.sizes[0];
+    $('pr-part').innerHTML = options(PARTS.map((p) => [p.id, p.label, partWidthMm(size, p.id) < WIDTH_MM.min]));
+    $('pr-part').value = state.part;
+    $('pr-part').disabled = typed;
+  }
+
+  /** Capitals over the font size in the figure: the smaller of the SVG's font (as this browser sets it) and the PDF's. */
+  function capHeight() {
+    ctx.font = `200px ${FONTS[state.font].css}`;
+    const measured = ctx.measureText('H').actualBoundingBoxAscent / 200;
+    return measured > 0.4 && measured < 1 ? Math.min(measured, CAP_HEIGHT[state.font]) : CAP_HEIGHT[state.font];
+  }
+
+  /** A journal's column chosen: its width (or a share of it) and text size; lines and dpi brought inside its rules. */
+  function applyJournal(column, part) {
+    const { journal: j, size } = sizeById(column);
+    if (partWidthMm(size, part) < WIDTH_MM.min) part = '1';
+    const line = journalLinePt(j, state.lineTyped ? state.lineWidthPt : LINE_PT.initial);
+    Object.assign(state, {
+      journal: j.id, column, part, widthMm: partWidthMm(size, part),
+      fontPt: journalTextPt(j, capHeight()), lineWidthPt: line, dpi: Math.max(state.dpi, j.rules.dpiMin ?? 0),
+    });
+    showState();
+    changed();
+  }
+
+  /** What is outside the chosen journal's rules, and texts that do not fit on the page. */
+  function showProblems(dpi) {
+    const j = journalById(state.journal), parts = [];
+    const bad = j ? journalProblems(j, { fontPt: layout.fontPt, supPt: layout.supPt, cap: capHeight(), lineWidthPt: layout.lineWidthPt, dpi, widthMm: layout.widthMm, heightMm: layout.heightMm, font: layout.font }) : [];
+    if (bad.length) parts.push(`Outside this journal's rules: ${bad.join('; ')}.`);
+    if (layout.cutOff.length) parts.push(`Cut off at the page's edge: ${layout.cutOff.map((t) => `“${t}”`).join(', ')}. Shorten it, or use a larger size or a smaller font.`);
+    note('pr-rule-note', parts.join(' '), 'warn');
+  }
+
   /** The controls from the state. */
   function showState() {
-    sel.value = JOURNALS.some((j) => j.id === state.journal) ? state.journal : CUSTOM;
+    showJournal();
     $('pr-unit').value = state.unit;
     for (const id of ['pr-width-unit', 'pr-height-unit']) $(id).textContent = state.unit;
     const step = state.unit === 'in' ? 0.01 : 0.1;
@@ -162,7 +224,7 @@ export function setupProduction(hooks) {
     if (!(state.dpi >= DPI.min && state.dpi <= DPI.max)) throw new Error(`Use a resolution from ${DPI.min} to ${DPI.max} dpi.`);
     return {
       region: r, widthMm, heightMm: state.autoHeight ? null : state.heightMm,
-      fontPt: state.fontPt, font: state.font, lineWidthPt: state.lineWidthPt, background: state.background,
+      fontPt: state.fontPt, supMinPt: supMinPt(journalById(state.journal)), font: state.font, lineWidthPt: state.lineWidthPt, background: state.background,
       colorbarPosition: state.colorbarPosition,
       title: state.titleOn ? $('pr-title-text').value.trim() : '',
       colorbarLabel: $('pr-cbar-label').value.trim(),
@@ -218,6 +280,7 @@ export function setupProduction(hooks) {
     base = state.slice ? hooks.base(state.slice) : null;
     if (!base) {
       layout = null;
+      note('pr-rule-note', '');
       note('pr-note', 'Waiting for the slice…');
       return;
     }
@@ -233,6 +296,7 @@ export function setupProduction(hooks) {
       }, measure);
     } catch (err) {
       layout = null;
+      note('pr-rule-note', '');
       note('pr-note', err.message, 'error');
       return;
     }
@@ -241,6 +305,7 @@ export function setupProduction(hooks) {
     else $('pr-height').value = fmtLen(toUnit(layout.heightMm));
     save();
     const dpi = effectiveDpi(layout), size = rasterSize(layout, dpi);
+    showProblems(dpi);
     $('pr-size').textContent = `${fmtMm(layout.widthMm)} × ${fmtMm(layout.heightMm)} mm · ${state.fontPt} pt · ${state.lineWidthPt} pt lines`;
     const plotMm = `${fmtMm(layout.frame.w / 72 * MM_PER_IN)} × ${fmtMm(layout.frame.h / 72 * MM_PER_IN)} mm`;
     note('pr-raster-note', `Slice raster: ${size.width} × ${size.height} px, the plot area (${plotMm}) at ${dpi} dpi, each pixel the bin under it (nearest neighbour, no smoothing).`);
@@ -367,18 +432,25 @@ export function setupProduction(hooks) {
 
   // ---- events ----
   const changed = () => update();
-  sel.addEventListener('change', () => {
-    state.journal = sel.value;
-    const j = JOURNALS.find((x) => x.id === sel.value);
-    if (j) state.widthMm = j.mm;
+  // Choosing a publisher or a journal takes its first column at once.
+  $('pr-publisher').addEventListener('change', () => {
+    const first = JOURNALS.find((j) => j.publisher === $('pr-publisher').value);
+    if (first) { applyJournal(first.sizes[0].id, state.part); return; }
+    Object.assign(state, { journal: NONE, column: CUSTOM, part: '1' });
     showState();
     changed();
   });
+  $('pr-journal').addEventListener('change', () => applyJournal(journalById($('pr-journal').value).sizes[0].id, state.part));
+  $('pr-column').addEventListener('change', () => applyJournal($('pr-column').value, state.part));
+  $('pr-part').addEventListener('change', () => applyJournal(state.column, $('pr-part').value));
   $('pr-width').addEventListener('input', () => {
     state.widthMm = fromUnit(Number($('pr-width').value));
-    const j = JOURNALS.find((x) => Math.abs(x.mm - state.widthMm) < 0.05);
-    state.journal = j ? j.id : CUSTOM;
-    sel.value = j ? j.id : CUSTOM;
+    // A width of the journal's own (or a share of it) is that column; any other is a typed one, still under the journal's rules.
+    const j = journalById(state.journal);
+    const own = PARTS.flatMap((p) => (j?.sizes ?? []).map((s) => ({ column: s.id, part: p.id, mm: partWidthMm(s, p.id) })))
+      .find((x) => Math.abs(x.mm - state.widthMm) < 0.05);
+    Object.assign(state, { column: own?.column ?? CUSTOM, part: own?.part ?? '1' });
+    showJournal();
     changed();
   });
   $('pr-unit').addEventListener('change', () => { state.unit = $('pr-unit').value; showState(); changed(); });
@@ -390,8 +462,15 @@ export function setupProduction(hooks) {
   });
   $('pr-height').addEventListener('input', () => { state.heightMm = fromUnit(Number($('pr-height').value)); changed(); });
   $('pr-font').addEventListener('input', () => { state.fontPt = Number($('pr-font').value); changed(); });
-  $('pr-family').addEventListener('change', () => { state.font = $('pr-family').value; changed(); });
-  $('pr-line').addEventListener('input', () => { state.lineWidthPt = Number($('pr-line').value); changed(); });
+  $('pr-family').addEventListener('change', () => {
+    // A journal's height in mm is another size in another font: a text size that was the journal's stays the journal's.
+    const j = journalById(state.journal), was = j && state.fontPt === journalTextPt(j, capHeight());
+    state.font = $('pr-family').value;
+    if (was) state.fontPt = journalTextPt(j, capHeight());
+    showState();
+    changed();
+  });
+  $('pr-line').addEventListener('input', () => { state.lineWidthPt = Number($('pr-line').value); state.lineTyped = true; changed(); });
   $('pr-dpi').addEventListener('change', () => {
     const v = $('pr-dpi').value;
     if (v !== CUSTOM) state.dpi = Number(v);

@@ -9,7 +9,7 @@
 // passes pdf-lib, fontkit and the font files (production-ui.js loads them from
 // jsDelivr; the tests from node_modules).
 
-import { FONTS, SUP_RISE, SUP_SCALE } from './figure.js';
+import { FONTS, SUP_RISE } from './figure.js';
 
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
@@ -82,7 +82,7 @@ export async function figurePDF(layout, raster, lib, fonts, info = {}) {
   function drawText(it) {
     const font = it.bold ? bold : regular, size = layout.fontPt;
     const parts = it.runs.map((r) => {
-      const s = r.sup ? SUP_SCALE * size : size;
+      const s = r.sup ? layout.supSize : size;
       return { text: r.text, size: s, rise: r.sup ? SUP_RISE * size : 0, w: font.widthOfTextAtSize(r.text, s) };
     });
     const total = parts.reduce((w, p) => w + p.w, 0);

@@ -5,7 +5,9 @@
 // 7 pt text and 0.5 pt lines, and a raster of the plot area's size × 1200 dpi.
 // Then the PNG (1200 dpi, the page's size in pixels), the PDF (its page size in
 // pt and its embedded fonts; pdf-lib and the fonts come from jsDelivr) and the
-// colorbar on top. On a phone: the settings under the preview, nothing wider
+// colorbar on top. Then the journals: what choosing one sets (its width, text size,
+// lines and dpi), the rules it checks, shares of a column, and a label cut off on a
+// small panel. On a phone: the settings under the preview, nothing wider
 // than the screen, the iOS pixel limit, and the two example datasets compared,
 // each with its own colorbar. It writes the exports and screenshots to OUT_DIR.
 //
@@ -64,8 +66,8 @@ try {
   check(await page.evaluate(() => document.querySelector('#pr-slice .on')?.dataset.value === 'hk' && getComputedStyle(document.getElementById('workspace')).display === 'none'),
     'the Figure button opens the Production tab on its slice (HK), the views hidden');
   await filesReady(page);
-  const defaults = await page.evaluate(() => ['pr-font', 'pr-line', 'pr-dpi', 'pr-journal'].map((id) => document.getElementById(id).value));
-  check(JSON.stringify(defaults) === JSON.stringify(['7', '0.5', '1200', 'nature-1']), `defaults ${defaults.join(', ')}: 7 pt, 0.5 pt, 1200 dpi, Nature single column`);
+  const defaults = await page.evaluate(() => ['pr-font', 'pr-line', 'pr-dpi', 'pr-publisher', 'pr-journal', 'pr-column', 'pr-part'].map((id) => document.getElementById(id).value));
+  check(JSON.stringify(defaults) === JSON.stringify(['7', '0.5', '1200', 'Springer Nature', 'nature', 'nature-1', '1']), `defaults ${defaults.join(', ')}: 7 pt, 0.5 pt, 1200 dpi, Nature single column`);
 
   await setRegion(page, [-10, 10], [-10, 10]);
   for (const scale of ['asinh', 'linear', 'log']) {
@@ -109,6 +111,83 @@ try {
   await page.click('#pr-cbar-pos button[data-value="right"]');
   await filesReady(page);
   await page.screenshot({ path: join(out, `desktop_production_${engine}.png`) });
+
+  // ---- Journals: what choosing one sets, and the rules it checks ----
+  const panel = () => page.evaluate(() => {
+    const v = (id) => document.getElementById(id).value, note = (id) => (document.getElementById(id).hidden ? '' : document.getElementById(id).textContent);
+    return { width: Number(v('pr-width')), font: Number(v('pr-font')), line: Number(v('pr-line')), dpi: v('pr-dpi'), column: v('pr-column'), part: v('pr-part'), rules: note('pr-journal-note'), bad: note('pr-rule-note') };
+  });
+  const choose = async (id, value) => { await page.selectOption(id, value); await page.waitForTimeout(250); return panel(); };
+  const type = async (id, value) => { await page.fill(id, String(value)); await page.waitForTimeout(250); return panel(); };
+  await page.selectOption('#pr-dpi', '300');
+  let p = await choose('#pr-publisher', 'American Physical Society');
+  check(p.width === 8.6 && p.font === 8.5 && p.line === 0.5 && p.dpi === '600' && p.column === 'aps-1' && !p.bad, `Physical Review: ${p.width} cm, ${p.font} pt, ${p.line} pt lines, 300 dpi raised to ${p.dpi}, nothing outside the rules (${p.bad || 'none named'})`);
+  check(/at least 2 mm/.test(p.rules), 'Physical Review: its rules are written under the choice');
+  await filesReady(page);
+  const aps = (await save(page, '#pr-svg', 'hk_aps_1column.svg')).toString('utf8');
+  check(svgAttr(aps, 'width') === '86mm' && svgAttr(aps, 'font-size') === '8.5', `Physical Review: SVG ${svgAttr(aps, 'width')}, ${svgAttr(aps, 'font-size')} pt`);
+  // Measured on the page's own text, independently of the panel's numbers: the capital H of the axis title.
+  const capMm = await page.evaluate((svg) => {
+    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, c = document.createElement('canvas').getContext('2d');
+    c.font = `${100 * Number(root.getAttribute('font-size'))}px ${root.getAttribute('font-family')}`;
+    return (c.measureText('H').actualBoundingBoxAscent / 100) * (25.4 / 72);
+  }, aps);
+  check(capMm >= 2 && capMm < 2.3, `Physical Review: capitals ${capMm.toFixed(2)} mm high in the SVG's font`);
+  p = await choose('#pr-family', 'serif');
+  check(p.font === 9 && !p.bad, `Physical Review in Times: ${p.font} pt`);
+  p = await choose('#pr-family', 'sans');
+  check(p.font === 8.5, `back in Helvetica: ${p.font} pt`);
+  p = await type('#pr-font', 7);
+  check(/capitals 1\.7 mm high \(at least 2 mm\)/.test(p.bad), `7 pt is named: ${p.bad}`);
+  p = await choose('#pr-dpi', '300');
+  check(/300 dpi \(at least 600\)/.test(p.bad), `300 dpi is named: ${p.bad}`);
+  await choose('#pr-dpi', '1200');
+  p = await choose('#pr-column', 'aps-2');
+  p = await choose('#pr-part', '1/2');
+  check(p.width === 8.9 && p.font === 8.5 && !p.bad, `half of 2 columns: ${p.width} cm, the text still ${p.font} pt`);
+  p = await type('#pr-width', 10);
+  check(p.column === 'custom' && /at least 2 mm/.test(p.rules), 'a typed width keeps the journal and its rules');
+  p = await type('#pr-width', 17.8);
+  check(p.column === 'aps-2' && p.part === '1', 'typing a column width of the journal is that column');
+  p = await choose('#pr-publisher', 'Mineralogical Society of America');
+  check(p.font === 8 && p.line === 0.6 && !p.bad, `American Mineralogist: ${p.font} pt, lines ${p.line} pt (thicker than 0.5 pt)`);
+  p = await choose('#pr-publisher', 'Springer Nature');
+  check(p.width === 8.9 && p.font === 7 && p.line === 0.5 && !p.bad, `Nature again: ${p.width} cm, ${p.font} pt, the default ${p.line} pt lines back`);
+  await page.locator('label:has(#pr-auto-h)').click();
+  p = await type('#pr-height', 18);
+  check(/18 cm tall \(at most 17 cm\)/.test(p.bad), `a height over the journal's is named: ${p.bad}`);
+  await page.locator('label:has(#pr-auto-h)').click();
+  p = await choose('#pr-part', '1/2');
+  check(!p.bad, `half a column: every label on the page (${p.bad || 'none cut off'})`);
+  p = await type('#pr-cbar-label', 'Normalised scattering intensity (arb. units)');
+  check(/Cut off at the page's edge: “Normalised/.test(p.bad), `a label too long for a small panel is named: ${p.bad}`);
+  check(await page.evaluate(() => [...document.getElementById('pr-part').options].filter((o) => o.disabled).map((o) => o.value).join()) === '1/3,1/4', 'shares too narrow for a figure are not offered (1/3 and 1/4 of 89 mm)');
+  p = await type('#pr-cbar-label', 'I');
+  check(!p.bad, 'with a short label it fits');
+  await page.screenshot({ path: join(out, `desktop_journal_${engine}.png`) });
+  await type('#pr-cbar-label', 'Intensity (arb. units)');
+  await choose('#pr-part', '1');
+  p = await choose('#pr-publisher', 'none');
+  check(!p.rules && !p.bad && await page.evaluate(() => ['pr-journal', 'pr-column', 'pr-part'].every((id) => document.getElementById(id).closest('label').hidden)), 'None: no widths, no rules');
+  // Kept for the session, and a session from before the templates is read.
+  p = await choose('#pr-publisher', 'IUCr');
+  const reopened = async (stored) => {
+    if (stored) await page.evaluate((s) => sessionStorage.setItem('nxv-production', JSON.stringify(s)), stored);
+    const other = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await other.addInitScript((s) => { if (!sessionStorage.getItem('nxv-production')) sessionStorage.setItem('nxv-production', s); }, await page.evaluate(() => sessionStorage.getItem('nxv-production')));
+    await other.goto(`${base}?url=examples/demo_300K.nxs`);
+    await other.waitForFunction(() => document.querySelectorAll('.view .icon-btn.figure').length === 3, null, { timeout: 60000 });
+    await other.waitForTimeout(800);
+    await other.locator('.view').first().locator('.icon-btn.figure').click();
+    await other.waitForTimeout(500);
+    const got = await other.evaluate(() => ['pr-publisher', 'pr-journal', 'pr-column'].map((id) => document.getElementById(id).value).join(' / '));
+    await other.close();
+    return got;
+  };
+  check(await reopened() === 'IUCr / iucr / iucr-1', 'the journal is kept for the session');
+  check(await reopened({ journal: 'science-2', widthMm: 121 }) === 'AAAS / science / science-2', 'a session that kept a column as its journal opens on that column');
+  check((await reopened({ journal: 'custom', widthMm: 100 })).startsWith('none'), 'a session with a custom width opens without a journal');
+
   // Back to the views: they are shown and drawn again.
   await page.click('#mode-tabs button[data-value="views"]');
   await page.waitForTimeout(500);

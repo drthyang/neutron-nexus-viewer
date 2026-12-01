@@ -961,7 +961,14 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
         </div>
         <div class="pr-group">
           <span class="label">Canvas</span>
-          <label class="field"><span class="label">Journal width</span><select id="pr-journal"></select></label>
+          <label class="field" title="The journal's publisher, or None for sizes of your own"><span class="label">Publisher</span><select id="pr-publisher"></select></label>
+          <label class="field" title="Journals with the same rules are listed together"><span class="label">Journal</span><select id="pr-journal"></select></label>
+          <div class="pr-row">
+            <label class="field"><span class="label">Column</span><select id="pr-column"></select></label>
+            <label class="field" title="The whole column width, or one panel's share of it in a row of two, three or four; the text stays the journal's size"><span class="label">Share</span><select id="pr-part"></select></label>
+          </div>
+          <p id="pr-journal-note" class="note" hidden></p>
+          <p id="pr-rule-note" class="note warn" role="status" hidden></p>
           <div class="pr-row three">
             <label class="field"><span class="label">Width</span><span class="pr-unit-num"><input id="pr-width" class="num" type="number" min="0" step="0.1"><span id="pr-width-unit">cm</span></span></label>
             <label class="field"><span class="label">Height</span><span class="pr-unit-num"><input id="pr-height" class="num" type="number" min="0" step="0.1"><span id="pr-height-unit">cm</span></span></label>
