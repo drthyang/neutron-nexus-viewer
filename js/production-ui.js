@@ -10,14 +10,14 @@
 // default style (STYLE). Settings are kept for the session.
 
 import {
-  DPI, estimateWidth, FONT_PT, figureSVG, HEIGHT_MM, LABEL_PT, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, TICKS, WIDTH_MM, withPngDpi,
+  DPI, estimateWidth, FONT_PT, figureSVG, HEIGHT_MM, LABEL_PT, layoutFigure, LINE_PT, matchedScale, MM_PER_IN, pngSize, rasterize, rasterSize, TICKS, WIDTH_MM, withPngDpi,
 } from './figure.js';
 import { CDN, DEFAULT_FONT, FONT_GROUPS, fontCss, fontName, pdfFallback, pdfFont, PDF_FONTS, pdfMatch } from './fonts.js';
 import { figurePDF } from './figure-pdf.js';
 import {
   capHeightOf, fontUnjudged, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
 } from './journals.js';
-import { fieldNumber, fieldText, readSession, regionKey, titleKey } from './production-state.js';
+import { fieldNumber, fieldText, readSession, regionKey, scaleText, shownRegion, titleKey } from './production-state.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'nxv-production';
@@ -45,6 +45,8 @@ const SIDES = ['bottom', 'top', 'left', 'right'];
 
 const DEFAULTS = {
   slice: null, journal: NONE, column: CUSTOM, part: '1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
+  // The same scale in every slice, instead of each one filling its own page.
+  match: false,
   // fontTyped: the font is one typed by name (Other…), not chosen from the list.
   ...STYLE, font: DEFAULT_FONT, fontTyped: false, colorbarOn: true, colorbarPosition: 'right',
   dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
@@ -55,11 +57,11 @@ const DEFAULTS = {
 
 /**
  * `hooks`:
- * - panels(): the slices, [{ key, label, title }]
+ * - panels(): the slices, [{ key, name, label (the name as HTML), title }]
  * - base(key): the slice as the view shows it (figure.js's spec without the tab's
  *   choices: plot geometry, labels, bars, splitLines, tags, missing, grid { show, label },
  *   layers for rasterize(), view { u, v } (the visible range), axes { x, y } (names with
- *   units), datasets { a, shown } (datasetId of A and of the datasets shown), defaultTitle,
+ *   units), metric (what the plane's lengths are in, or null), axisUnits, datasets { a, shown } (datasetId of A and of the datasets shown), defaultTitle,
  *   defaultLabel, fileStem, description), or null without data
  * - download(blob, name); setMode(production: boolean)
  * Returns { open(key), refresh(), active() }.
@@ -73,6 +75,8 @@ export function setupProduction(hooks) {
     Object.assign(state, { journal: known?.journal.id ?? NONE, column: known?.size.id ?? CUSTOM, part: '1' });
   }
   let active = false, base = null, layout = null, job = 0, previewTimer = 0, exportTimer = 0, zoom = 'fit';
+  // The scale shared with the other slices (matchSlices()), or null.
+  let matched = null;
   let files = { svg: null, png: null, pdf: null }, pdfWanted = false, pdfLibs = null;
   // Where the region and title in the fields are kept: those of the datasets and slice they were filled for.
   let fields = { region: null, title: null };
@@ -183,6 +187,7 @@ export function setupProduction(hooks) {
     $('pr-width').step = $('pr-height').step = step;
     $('pr-width').value = fmtLen(toUnit(state.widthMm));
     $('pr-auto-h').checked = state.autoHeight;
+    $('pr-match').checked = state.match;
     $('pr-height').disabled = state.autoHeight;
     if (!state.autoHeight) $('pr-height').value = fmtLen(toUnit(state.heightMm));
     $('pr-font').value = state.fontPt;
@@ -289,6 +294,34 @@ export function setupProduction(hooks) {
   }
 
   /**
+   * The scale the shown slice (`base`, with the choices `c`) has in common with every other slice of its metric,
+   * each over its own region: { scale, by (the slice that sets it), names (the slices), heightMm (the tallest
+   * page's) }; null when each slice fills its own page, or no other slice can be compared with this one.
+   */
+  function matchSlices(c) {
+    if (!state.match || base.metric == null) return null;
+    const list = [];
+    for (const { key, name } of hooks.panels()) {
+      if (key === state.slice) { list.push({ name, spec: { ...base, ...c } }); continue; }
+      const seen = hooks.base(key);
+      if (!seen || seen.metric !== base.metric) continue;
+      const region = shownRegion(state.regions[regionKey(seen.datasets, key)], seen.view);
+      const title = state.titleOn ? (state.titles[titleKey(seen.datasets, key)] ?? seen.defaultTitle).trim() : '';
+      list.push({ name, spec: { ...hooks.base(key, region), ...c, region, title } });
+    }
+    const m = list.length > 1 ? matchedScale(list.map((x) => x.spec), measure) : null;
+    return m && { ...m, by: list[m.by].name, names: list.map((x) => x.name) };
+  }
+
+  /** The figure's scale, and whether the other slices have it too. */
+  function showScale() {
+    const text = `Scale: ${scaleText(base.axisUnits, layout.unitMm)}`;
+    if (matched) note('pr-scale-note', `${text}, the same in ${matched.names.slice(0, -1).join(', ')} and ${matched.names.at(-1)}. ${matched.by} has the least room and sets it.`);
+    else if (state.match) note('pr-scale-note', `${text}, its own: ${base.metric == null ? "this slice's axes are in different units" : 'no other slice is in the same units'}.`, 'warn');
+    else note('pr-scale-note', `${text}, filling this page.`);
+  }
+
+  /**
    * Text widths as the browser sets the chosen font; where the PDF's font is another one (a stand-in of other
    * widths, or a font not installed here), the wider of the two, so the PDF's text has its room too.
    */
@@ -342,6 +375,7 @@ export function setupProduction(hooks) {
     if (!base) {
       layout = null;
       note('pr-rule-note', '');
+      note('pr-scale-note', '');
       note('pr-note', 'Waiting for the slice…');
       return;
     }
@@ -351,17 +385,21 @@ export function setupProduction(hooks) {
       c = choices();
       // Compared datasets split the region itself (its diagonal or quarters), as a view splits its window.
       base = hooks.base(state.slice, c.region);
+      matched = matchSlices(c);
       layout = layoutFigure({
-        ...base, ...c,
+        ...base, ...c, scale: matched?.scale,
         description: `${base.description} Region ${base.axes.x} ${c.region.u[0]} to ${c.region.u[1]}, ${base.axes.y} ${c.region.v[0]} to ${c.region.v[1]}.`,
       }, measure);
+      if (matched) layout.description += ` Scale ${scaleText(base.axisUnits, layout.unitMm)}, the same in ${matched.names.join(', ')}.`;
     } catch (err) {
       layout = null;
       note('pr-rule-note', '');
+      note('pr-scale-note', '');
       note('pr-note', err.message, 'error');
       return;
     }
     note('pr-note', '');
+    showScale();
     if (!state.autoHeight) state.heightMm = Number(state.heightMm);
     else $('pr-height').value = fmtLen(toUnit(layout.heightMm));
     save();
@@ -379,12 +417,14 @@ export function setupProduction(hooks) {
   function preview(mine) {
     if (mine !== job || !layout) return;
     const stage = $('pr-stage'), cssPerMm = 96 / MM_PER_IN;
+    // Slices at one scale are fitted as one, by the tallest page, so they are at one scale on screen too.
+    const pageMm = matched?.heightMm ?? layout.heightMm;
     // Narrow screens: the stage as tall as the page fitted to its width (no empty desk above and below).
     if (matchMedia('(max-width: 1000px)').matches) {
       const k0 = (stage.clientWidth - 32) / (layout.widthMm * cssPerMm);
-      stage.style.height = `${Math.round(Math.min(innerHeight * 0.7, layout.heightMm * cssPerMm * k0 + 34))}px`;
+      stage.style.height = `${Math.round(Math.min(innerHeight * 0.7, pageMm * cssPerMm * k0 + 34))}px`;
     } else stage.style.height = '';
-    const fit = Math.min((stage.clientWidth - 32) / (layout.widthMm * cssPerMm), (stage.clientHeight - 32) / (layout.heightMm * cssPerMm));
+    const fit = Math.min((stage.clientWidth - 32) / (layout.widthMm * cssPerMm), (stage.clientHeight - 32) / (pageMm * cssPerMm));
     const k = zoom === 'fit' ? Math.max(0.05, fit) : 1;
     const img = $('pr-paper');
     img.style.width = `${layout.widthMm * cssPerMm * k}px`;
@@ -528,6 +568,7 @@ export function setupProduction(hooks) {
     showState();
     changed();
   });
+  $('pr-match').addEventListener('change', () => { state.match = $('pr-match').checked; changed(); });
   $('pr-height').addEventListener('input', () => { state.heightMm = fromUnit(Number($('pr-height').value)); changed(); });
   $('pr-font').addEventListener('input', () => { state.fontPt = Number($('pr-font').value); showStyle(); changed(); });
   $('pr-label-pt').addEventListener('input', () => { state.labelPt = Number($('pr-label-pt').value); showStyle(); changed(); });

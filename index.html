@@ -975,6 +975,8 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
             <label class="field"><span class="label">Unit</span><select id="pr-unit"><option value="cm">cm</option><option value="in">in</option></select></label>
           </div>
           <label class="switch" title="The height that keeps the plane's metric (a hexagonal cell keeps its 60°); a fixed height centres the plot, never stretched"><input id="pr-auto-h" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Height from the aspect</span></label>
+          <label class="switch" title="A unit of an axis is as long on the page in every slice: K in H–K as in K–L. The slice with the least room sets the scale; the others are drawn smaller than their page allows, centred on it"><input id="pr-match" type="checkbox"><span class="switch-track"></span><span class="switch-label">Same scale in every slice</span></label>
+          <p id="pr-scale-note" class="note" hidden></p>
         </div>
         <div class="pr-group">
           <span class="label">Text, lines and ticks</span>

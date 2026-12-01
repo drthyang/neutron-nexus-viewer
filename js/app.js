@@ -2136,6 +2136,9 @@ function productionBase(key, region = null) {
   const scaleText = bars.map((b) => `${b.letter ? `${b.letter}: ` : ''}${s.scale}, vmin ${b.scale.min}, vmax ${b.scale.max}${s.scale === 'asinh' ? `, softening ${b.scale.soft}` : ''}`).join('; ');
   return {
     plot: { lx: g.lx, ly: g.ly, cos: g.cos, equal: g.equal, u: [u0, u1], v: [v0, v1] }, view,
+    // What the plane's lengths are in (null: its axes share no unit). Slices of one metric can be drawn at one scale.
+    metric: !g.equal ? null : g.lattice ? (isDirect(X) ? 'direct lattice' : 'reciprocal lattice') : X.units,
+    axisUnits: [{ name: X.label, units: X.units }, { name: Y.label, units: Y.units }],
     axes: { x: withUnits(X), y: withUnits(Y) }, xLabel: withUnits(X), yLabel: withUnits(Y), layers, missing: MISSING,
     splitLines: split.lines, tags: shown ? split.parts.map(([k, , corner]) => ({ letter: LETTERS[k], corner })) : [], bars,
     datasets: { a: idOf(0), shown: shown ? split.parts.map(([k]) => idOf(k)) : [idOf(0)] },
@@ -2149,7 +2152,7 @@ function productionBase(key, region = null) {
 const production = setupProduction({
   panels: () => panels.map((p) => {
     const X = meta.dims[p.x], Y = meta.dims[p.y], F = meta.dims[p.fixed];
-    return { key: p.key, label: `${escapeHTML(X.label)}–${escapeHTML(Y.label)}`, title: `The ${escapeHTML(X.label)}–${escapeHTML(Y.label)} slice (fixed ${escapeHTML(F.label)})` };
+    return { key: p.key, name: `${X.label}–${Y.label}`, label: `${escapeHTML(X.label)}–${escapeHTML(Y.label)}`, title: `The ${escapeHTML(X.label)}–${escapeHTML(Y.label)} slice (fixed ${escapeHTML(F.label)})` };
   }),
   base: productionBase,
   download,

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import {
-  clearTicks, colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, estimateWidth, figureSVG, FONT_PT, LABEL_PT, layoutFigure, LINE_PT, numberRuns, numberText,
+  clearTicks, colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, estimateWidth, figureSVG, FONT_PT, LABEL_PT, layoutFigure, LINE_PT, matchedScale, numberRuns, numberText,
   pngSize, PT_PER_MM, quantityLabel, rasterize, rasterSize, TICKS, toUV, withPngDpi,
 } from '../js/figure.js';
 import { JOURNALS, partWidthMm, PARTS } from '../js/journals.js';
@@ -171,6 +171,114 @@ test('the metric is kept: a hexagonal HK plane keeps 60° and equal lengths, wit
     // Inside the page.
     for (const [x, y] of L.frame.corners) assert.ok(x >= 0 && x <= L.widthPt && y >= 0 && y <= L.heightPt);
   }
+});
+
+/** The three slices of a crystal (reciprocal lengths a*, b*, c* and the angle γ* between a* and b*), each over its own region. */
+function threeSlices([as, bs, cs], cosGamma, [h, k, l] = [5.05, 5.05, 5.05], over = {}) {
+  const plane = (lx, ly, cos, u, v) => ({ lx, ly, cos, equal: true, u: [-u, u], v: [-v, v] });
+  return [
+    spec({ plot: plane(as, bs, cosGamma, h, k), xLabel: 'H (r.l.u.)', yLabel: 'K (r.l.u.)', ...over }),
+    spec({ plot: plane(as, cs, 0, h, l), xLabel: 'H (r.l.u.)', yLabel: 'L (r.l.u.)', ...over }),
+    spec({ plot: plane(bs, cs, 0, k, l), xLabel: 'K (r.l.u.)', yLabel: 'L (r.l.u.)', ...over }),
+  ];
+}
+// The example's cell (a = b = 4.2, c = 6.8 Å, γ = 120°): a* = b* = 2/(√3 a), c* = 1/c, γ* = 60°.
+const EXAMPLE = [2 / (Math.sqrt(3) * 4.2), 2 / (Math.sqrt(3) * 4.2), 1 / 6.8];
+/** The length on the page of one unit along the frame's edge from corner i to corner j, from the corners alone. */
+const edgeMm = (L, i, j, [lo, hi]) => Math.hypot(L.frame.corners[j][0] - L.frame.corners[i][0], L.frame.corners[j][1] - L.frame.corners[i][1]) / PT_PER_MM / (hi - lo);
+
+test('each slice filling its page: a unit of K differs between H–K and K–L; at the matched scale it is the same', () => {
+  const specs = threeSlices(EXAMPLE, 0.5), [hk, hl, kl] = specs.map((s) => layoutFigure(s));
+  // A hexagonal H–K parallelogram is 1 + cos 60° = 1.5 times as wide as it is long, K–L as wide as K is long.
+  close(kl.unitMm.u / hk.unitMm.v, 1.5 * (kl.frame.w / hk.frame.w), 1e-9, 'own scales');
+  close(kl.unitMm.u / hk.unitMm.v, 1.5, 0.01, 'own scales on one page width');
+  const m = matchedScale(specs), [HK, HL, KL] = specs.map((s) => layoutFigure({ ...s, scale: m.scale }));
+  assert.equal(m.by, 0);
+  // H–K, which has the least room, is drawn as it was; the others at its scale. Measured from the frames' corners.
+  assert.deepEqual(HK.frame, hk.frame);
+  const k = edgeMm(HK, 1, 2, [-5.05, 5.05]);
+  close(edgeMm(KL, 0, 1, [-5.05, 5.05]), k, 1e-9, 'K in K–L'); close(edgeMm(HL, 0, 1, [-5.05, 5.05]), edgeMm(HK, 0, 1, [-5.05, 5.05]), 1e-9, 'H in H–L');
+  close(edgeMm(HL, 1, 2, [-5.05, 5.05]), edgeMm(KL, 1, 2, [-5.05, 5.05]), 1e-9, 'L in H–L and K–L');
+  // c*/a* apart from each other, as in the cell.
+  close(edgeMm(KL, 1, 2, [-5.05, 5.05]) / k, (Math.sqrt(3) * 4.2) / (2 * 6.8), 1e-9, 'L against K');
+  assert.ok(KL.frame.w < kl.frame.w && KL.widthMm === kl.widthMm && KL.heightMm < kl.heightMm, 'a smaller plot on a page of the same width');
+  close(m.heightMm, Math.max(HK.heightMm, HL.heightMm, KL.heightMm), 1e-9, 'the tallest page');
+  // A light 3-point check of unitMm against the corners.
+  for (const [L, s] of [[HK, specs[0]], [HL, specs[1]], [KL, specs[2]]]) {
+    close(L.unitMm.u, edgeMm(L, 0, 1, s.plot.u), 1e-9, 'unitMm.u'); close(L.unitMm.v, edgeMm(L, 1, 2, s.plot.v), 1e-9, 'unitMm.v');
+  }
+});
+
+test('the matched scale: exact on every page, plot on the page, 60° kept, and the largest that fits', () => {
+  const log = { scale: 'log', min: 0.1, max: 1e6, soft: 1 }, two = ['A', 'B'].map((letter) => ({ scale: log, lut: LUT, letter }));
+  const cells = [[EXAMPLE, 0.5], [EXAMPLE, -0.5], [[0.2, 0.2, 0.2], 0], [[0.1, 0.25, 0.4], 0], [[0.3, 0.2, 0.05], 0.17]];
+  let tried = 0;
+  for (const [lengths, cos] of cells) for (const ranges of [[5.05, 5.05, 5.05], [10, 4, 12], [3, 12.0125, 0.8]]) {
+    for (const widthMm of [57, 89, 183]) for (const heightMm of [null, 60, 120]) for (const colorbarPosition of ['right', 'top']) {
+      for (const over of [{}, { bars: two }, { colorbar: false }, { title: 'L = 0', ticks: { direction: 'out' } }]) {
+        const specs = threeSlices(lengths, cos, ranges, { widthMm, heightMm, colorbarPosition, ...over });
+        const where = `${lengths} cos ${cos}, ${ranges}, ${widthMm} × ${heightMm} mm, ${colorbarPosition}, ${Object.keys(over)}`;
+        const m = matchedScale(specs);
+        if (!m) { assert.throws(() => specs.map((s) => layoutFigure(s)), /too small/, where); continue; }
+        specs.forEach((s, i) => {
+          let L;
+          try { L = layoutFigure({ ...s, scale: m.scale }); } catch (err) { assert.match(err.message, /too small/, where); return; }
+          tried++;
+          close(L.map.sx / m.scale, 1, 1e-9, `${where}: slice ${i}`); close(L.map.sy / m.scale, 1, 1e-9, `${where}: slice ${i}`);
+          assert.equal(L.widthMm, widthMm, where);
+          if (heightMm) close(L.heightMm, heightMm, 1e-9, where);
+          for (const [x, y] of L.frame.corners) assert.ok(x >= -1e-9 && x <= L.widthPt + 1e-9 && y >= -1e-9 && y <= L.heightPt + 1e-9, `${where}: on the page`);
+          const [p0, p1, , p3] = L.frame.corners, e1 = [p1[0] - p0[0], p1[1] - p0[1]], e2 = [p3[0] - p0[0], p3[1] - p0[1]];
+          close((e1[0] * e2[0] + e1[1] * e2[1]) / (Math.hypot(...e1) * Math.hypot(...e2)), s.plot.cos, 1e-9, `${where}: the angle`);
+        });
+        // The largest: the slice that sets it has no more room (its page could not take a scale 2 % larger).
+        const set = layoutFigure({ ...specs[m.by], scale: 1.02 * m.scale });
+        assert.ok(set.map.sx < 1.02 * m.scale, `${where}: the largest that fits`);
+      }
+    }
+  }
+  // Of 3240; the others are too small for their lettering at that scale.
+  assert.ok(tried > 2500, `${tried} figures drawn`);
+});
+
+test('the matched scale holds where drawing a plot smaller leaves it less room still', () => {
+  // A small page without a colorbar: its last number, 0.8, reaches past the plot's edge (0.86), further the smaller the plot.
+  const small = spec({ widthMm: 30, colorbar: false, fontPt: 10, plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [-0.18, 0.86], v: [-1, 1] } });
+  const own = layoutFigure(small).map.sx, m = matchedScale([small]);
+  assert.ok(m.scale < own * (1 - 1e-4), 'its own scale does not fit when it is given one');
+  close(layoutFigure({ ...small, scale: m.scale }).map.sx / m.scale, 1, 1e-9, 'the matched one does');
+});
+
+test('a plot smaller than its room is centred in it: across the page, and up and down at a fixed height', () => {
+  for (const heightMm of [null, 60, 120]) for (const plot of [spec().plot, { lx: 1, ly: 1, cos: 0, equal: true, u: [-5, 5], v: [-2, 2] }]) {
+    const full = layoutFigure(spec({ plot, heightMm })), half = layoutFigure(spec({ plot, heightMm, scale: full.map.sx / 2 }));
+    close(half.frame.w, full.frame.w / 2, 1e-9, 'half as wide'); close(half.frame.h, full.frame.h / 2, 1e-9, 'half as tall');
+    const middle = (f) => [f.x + f.w / 2, f.y + f.h / 2];
+    close(middle(half.frame)[0], middle(full.frame)[0], 1e-6, 'centred across');
+    if (heightMm) { close(middle(half.frame)[1], middle(full.frame)[1], 1e-6, 'centred up and down'); assert.equal(half.heightPt, full.heightPt); }
+    else close(full.heightPt - half.heightPt, full.frame.h / 2, 1e-9, 'the page is as much less tall as the plot');
+  }
+});
+
+test('the matched scale is the same whichever slice is asked first, and follows each slice\'s own region', () => {
+  const specs = threeSlices(EXAMPLE, 0.5), m = matchedScale(specs), r = matchedScale([...specs].reverse());
+  close(r.scale / m.scale, 1, 1e-12, 'in any order'); assert.equal(r.by, 2);
+  // H–K cut to a smaller region: it is no longer the one with the least room.
+  const cut = matchedScale([threeSlices(EXAMPLE, 0.5, [2, 2, 5])[0], ...specs.slice(1)]);
+  assert.ok(cut.scale > 1.2 * m.scale && cut.by > 0);
+});
+
+test('a scale: without effect when the plot fills its room at a smaller one, or has no metric; too small is said', () => {
+  const plain = layoutFigure(spec());
+  for (const scale of [undefined, null, Infinity, 10 * plain.map.sx]) assert.deepEqual(layoutFigure(spec({ scale })), plain);
+  // Axes of different units (K against an energy) are stretched to the page, with or without a scale.
+  const energy = spec({ plot: { lx: 1, ly: 1, cos: 0, equal: false, u: [-2, 2], v: [0, 80] } });
+  assert.deepEqual(layoutFigure({ ...energy, scale: 1 }), layoutFigure(energy));
+  assert.throws(() => layoutFigure(spec({ scale: plain.map.sx / 100 })), /At the scale of the other slices this plot is too small/);
+  // A figure that cannot be drawn on its page does not set the scale; nor is there one without any that can.
+  const [hk, , kl] = threeSlices(EXAMPLE, 0.5), none = { ...hk, widthMm: 12 };
+  close(matchedScale([none, kl]).scale, layoutFigure(kl).map.sx, 1e-9, 'K–L alone');
+  assert.equal(matchedScale([none]), null);
 });
 
 test('raster: its pixels are the plot area\'s physical size × dpi, placed exactly over the frame', () => {
