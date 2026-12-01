@@ -3,8 +3,8 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import {
-  clearTicks, colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, estimateWidth, figureSVG, FONT_PT, layoutFigure, LINE_PT, numberRuns, numberText,
-  pngSize, PT_PER_MM, quantityLabel, rasterize, rasterSize, toUV, withPngDpi,
+  clearTicks, colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, estimateWidth, figureSVG, FONT_PT, LABEL_PT, layoutFigure, LINE_PT, numberRuns, numberText,
+  pngSize, PT_PER_MM, quantityLabel, rasterize, rasterSize, TICKS, toUV, withPngDpi,
 } from '../js/figure.js';
 import { JOURNALS, partWidthMm, PARTS } from '../js/journals.js';
 import { scaler } from '../js/scale.js';
@@ -13,9 +13,11 @@ const LUT = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
 const labelled = (ticks) => ticks.filter((k) => k.runs);
 const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 
-test('defaults: 0.5 pt lines, 7 pt text, 1200 dpi', () => {
+test('defaults: 0.5 pt lines, 9 pt tick labels, 10 pt titles, ticks in on the bottom, top and left, 1200 dpi', () => {
   assert.equal(LINE_PT.initial, 0.5);
-  assert.equal(FONT_PT.initial, 7);
+  assert.equal(FONT_PT.initial, 9);
+  assert.equal(LABEL_PT.initial, 10);
+  assert.deepEqual(TICKS, { direction: 'in', bottom: true, top: true, left: true, right: false });
   assert.equal(DPI.initial, 1200);
   assert.deepEqual([FONT_PT.min, FONT_PT.max, LINE_PT.min, LINE_PT.max], [4, 12, 0.25, 2]);
   assert.deepEqual(DPI.choices, [300, 600, 1200, 2400]);
@@ -101,7 +103,7 @@ test('the colorbar label: the file quantity and units, else Intensity (arb. unit
 /** A spec as app.js builds it: an HK plane of a hexagonal crystal (γ* = 60°), region H, K −10 to 10. */
 function spec(over = {}) {
   return {
-    widthMm: 89, heightMm: null, font: 'sans', background: 'white', title: '', colorbarLabel: 'Intensity (arb. units)', colorbarPosition: 'right',
+    widthMm: 89, heightMm: null, font: 'Helvetica', background: 'white', title: '', colorbarLabel: 'Intensity (arb. units)', colorbarPosition: 'right',
     plot: { lx: 1.2, ly: 1.2, cos: 0.5, equal: true, u: [-10, 10], v: [-10, 10] },
     xLabel: 'H (r.l.u.)', yLabel: 'K (r.l.u.)',
     grid: { show: true, name: 'HKL grid' }, splitLines: [], tags: [],
@@ -238,19 +240,122 @@ test('lines: 0.5 pt by default for the frame, ticks and colorbar; the chosen wid
   }
 });
 
-test('text: 7 pt by default in Helvetica/Arial, as live text; Times or the page font when chosen', () => {
-  const svg = figureSVG(layoutFigure(spec()), RASTER);
-  assert.match(svg, /font-size="7"/);
-  assert.match(svg, /font-family='Helvetica, Arial/);
-  assert.match(svg, /class="axis-label x"[^>]*>H \(r.l.u.\)</);
-  assert.match(svg, /class="axis-label y"[^>]*>K \(r.l.u.\)</);
-  assert.match(figureSVG(layoutFigure(spec({ font: 'serif', fontPt: 9 })), RASTER), /font-family='"Times New Roman", Times[^']*' font-size="9"/);
-  assert.match(figureSVG(layoutFigure(spec({ font: 'page' })), RASTER), /font-family='-apple-system/);
+test('text: 9 pt tick labels and 10 pt titles by default in Helvetica, as live text; another font and other sizes when chosen', () => {
+  const svg = figureSVG(layoutFigure(spec({ title: 'L = 0' })), RASTER);
+  assert.match(svg, /<svg [^>]*font-family='Helvetica, Arial[^']*' font-size="9"/);
+  assert.match(svg, /class="axis-label x"[^>]* font-size="10"[^>]*>H \(r.l.u.\)</);
+  assert.match(svg, /class="axis-label y"[^>]* font-size="10"[^>]*>K \(r.l.u.\)</);
+  assert.match(svg, /class="cbar-label"[^>]* font-size="10"[^>]*>Intensity/);
+  assert.match(svg, /<g id="title"><text [^>]*font-size="10"[^>]*font-weight="bold">L = 0<\/text>/);
+  // The numbers are the page's own size: no size of their own.
+  const numbers = [...svg.matchAll(/<g class="tick-labels">(.*?)<\/g>/g)].map((m) => m[1]).join('') + [...svg.matchAll(/<text [^>]*class="cbar-(?:end|tick)"[^>]*>/g)].join('');
+  assert.ok((numbers.match(/<text /g) ?? []).length > 8);
+  assert.doesNotMatch(numbers, /<text [^>]*font-size/);
+  assert.match(figureSVG(layoutFigure(spec({ font: 'Times New Roman', fontPt: 8, labelPt: 8 })), RASTER), /font-family='"Times New Roman", Times[^']*' font-size="8"/);
+  assert.doesNotMatch(figureSVG(layoutFigure(spec({ fontPt: 8, labelPt: 8 })), RASTER), /<text [^>]*font-size/);
+  // One size given is the size of all the text.
+  assert.equal(layoutFigure(spec({ fontPt: 7 })).labelPt, 7);
+  assert.match(figureSVG(layoutFigure(spec({ font: 'IBM Plex Sans' })), RASTER), /font-family='"IBM Plex Sans", Helvetica/);
   // No title by default; a white background by default, transparent when chosen.
-  assert.doesNotMatch(svg, /<g id="title">/);
-  assert.match(svg, /<rect id="background"[^>]*fill="#ffffff"/);
+  const plain = figureSVG(layoutFigure(spec()), RASTER);
+  assert.doesNotMatch(plain, /<g id="title">/);
+  assert.match(plain, /<rect id="background"[^>]*fill="#ffffff"/);
   assert.doesNotMatch(figureSVG(layoutFigure(spec({ background: 'transparent' })), RASTER), /id="background"/);
-  assert.match(figureSVG(layoutFigure(spec({ title: 'L = 0' })), RASTER), /<g id="title"><text [^>]*font-weight="bold">L = 0<\/text>/);
+});
+
+/** The ticks of a layout by the edge they start on, worked out from the page: [{ side, at, end }] with u and v. */
+const ticksOf = (L) => find(L.items, (it) => it.cls === 'ticks').segs.map(([a, b]) => {
+  const [u, v] = toUV(L, ...a), end = toUV(L, ...b), on = (x, y) => Math.abs(x - y) < 1e-9;
+  const [u0, u1] = L.region.u, [v0, v1] = L.region.v;
+  // A corner is on two edges: the tick that leaves it along v belongs to the bottom or top.
+  const alongV = Math.abs(end[0] - u) / (u1 - u0) < Math.abs(end[1] - v) / (v1 - v0);
+  return { side: alongV ? (on(v, v0) ? 'bottom' : on(v, v1) ? 'top' : '?') : on(u, u0) ? 'left' : on(u, u1) ? 'right' : '?', at: alongV ? u : v, end, length: Math.hypot(b[0] - a[0], b[1] - a[1]) };
+});
+const PLANES = [
+  { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] }, { lx: 1.2, ly: 1.2, cos: 0.5, equal: true, u: [-10, 10], v: [-10, 10] },
+  { lx: 1.2, ly: 1.2, cos: -0.5, equal: true, u: [-4, 6], v: [-3, 3] }, { lx: 1, ly: 1, cos: 0, equal: false, u: [0.1, 0.7], v: [-3, 3] },
+];
+
+test('ticks in: on the edges chosen, at the same values on opposite edges, inside the frame in an oblique plane too', () => {
+  for (const plot of PLANES) {
+    const L = layoutFigure(spec({ plot })), by = (side) => ticksOf(L).filter((t) => t.side === side).map((t) => Number(t.at.toFixed(9)) + 0);
+    assert.ok(by('bottom').length >= 3 && by('left').length >= 3);
+    assert.deepEqual(by('top'), by('bottom'));
+    assert.deepEqual(by('right'), [], 'none on the right by default');
+    assert.deepEqual(by('?'), []);
+    for (const t of ticksOf(layoutFigure(spec({ plot, ticks: { right: true } })))) {
+      const e = 1e-9, [u, v] = t.end;
+      assert.ok(u >= plot.u[0] - e && u <= plot.u[1] + e && v >= plot.v[0] - e && v <= plot.v[1] + e, `${t.side} tick at ${t.at} ends at ${t.end}, inside`);
+      close(t.length, 3.6, 1e-9, 'length');
+    }
+    for (const side of ['bottom', 'top', 'left', 'right']) {
+      const none = { bottom: false, top: false, left: false, right: false }, only = ticksOf(layoutFigure(spec({ plot, ticks: { ...none, [side]: true } })));
+      assert.ok(only.length >= 3 && only.every((t) => t.side === side), side);
+      assert.equal(find(layoutFigure(spec({ plot, ticks: none })).items, (it) => it.cls === 'ticks').segs.length, 0);
+    }
+  }
+});
+
+test('ticks out: beyond the edges chosen, on the page, clear of the numbers and of the colorbar', () => {
+  for (const plot of PLANES) for (const colorbarPosition of ['right', 'top']) for (const colorbar of [true, false]) {
+    const all4 = { direction: 'out', bottom: true, top: true, left: true, right: true };
+    const L = layoutFigure(spec({ plot, colorbarPosition, colorbar, widthMm: 120, ticks: all4, title: 'L = 0' })), segs = find(L.items, (it) => it.cls === 'ticks').segs;
+    for (const [a, b] of segs) {
+      const [u, v] = toUV(L, ...b), e = 1e-9;
+      assert.ok(u < plot.u[0] - e || u > plot.u[1] + e || v < plot.v[0] - e || v > plot.v[1] + e, 'ends outside the frame');
+      assert.ok(b[0] >= 0 && b[0] <= L.widthPt && b[1] >= 0 && b[1] <= L.heightPt, 'on the page');
+      close(Math.hypot(b[0] - a[0], b[1] - a[1]), 3.6, 1e-9, 'length');
+    }
+    const bar = find(L.items, (it) => it.cls === 'colorbar-frame'), maxX = Math.max(...segs.map(([, b]) => b[0])), minY = Math.min(...segs.map(([, b]) => b[1]));
+    // The 1.5 mm gap to the colorbar is from the ticks' ends.
+    // (An oblique plane's right corner may have no tick: the gap is then wider by one.)
+    const gap = COLORBAR_GAP_MM * PT_PER_MM;
+    if (bar && colorbarPosition === 'right' && !plot.cos) close(bar.x - maxX, gap, 1e-9, 'gap');
+    if (bar && colorbarPosition === 'right' && plot.cos) assert.ok(bar.x - maxX >= gap - 1e-9 && bar.x - maxX <= gap + 3.6 + 1e-9);
+    if (bar && colorbarPosition === 'top') close(minY - (bar.y + bar.h), gap, 1e-9, 'gap');
+    const title = find(L.items, (it) => it.id === 'title').items[0];
+    assert.ok(title.y < minY, 'the title is above the ticks');
+    const down = find(L.items, (it) => it.cls === 'tick-labels').items.filter((it) => it.anchor === 'middle');
+    const maxY = Math.max(...segs.map(([, b]) => b[1]));
+    assert.ok(down.every((it) => it.y - 0.72 * 9 >= maxY), 'the numbers are below the ticks');
+    const beside = find(L.items, (it) => it.cls === 'tick-labels').items.filter((it) => it.anchor === 'end');
+    for (const it of beside) {
+      const tick = segs.find(([, b]) => Math.abs(b[1] - (it.y - 0.36 * 9)) < 1e-9 && b[0] < L.frame.corners[1][0]);
+      assert.ok(it.x < tick[1][0] - 1, 'each number on the left is left of its tick');
+    }
+    // The room below the x title does not depend on the ticks.
+    const below = (l) => l.heightPt - find(l.items, (it) => it.cls === 'axis-label x').y;
+    close(below(L), below(layoutFigure(spec({ plot, colorbarPosition, colorbar, widthMm: 120 }))), 1e-9, 'room below the x title');
+    assert.deepEqual(L.cutOff, []);
+  }
+});
+
+test('inward ticks have a light edge under them, except on the frame\'s corners; outward ones none', () => {
+  for (const plot of PLANES) {
+    const L = layoutFigure(spec({ plot, ticks: { right: true } })), ticks = find(L.items, (it) => it.cls === 'ticks'), edges = find(L.items, (it) => it.cls === 'tick-edges');
+    assert.deepEqual([ticks.stroke, ticks.width, edges.stroke, edges.width], ['#000000', 0.5, '#ffffff', 1.5]);
+    const corner = ([a]) => L.frame.corners.some(([x, y]) => Math.hypot(a[0] - x, a[1] - y) < 1e-6);
+    assert.deepEqual(edges.segs, ticks.segs.filter((s) => !corner(s)));
+    // Under the frame and the ticks.
+    const order = find(L.items, (it) => it.id === 'axes').items.map((it) => it.cls);
+    assert.deepEqual(order.slice(0, 3), ['tick-edges', 'frame', 'ticks']);
+    assert.equal(find(layoutFigure(spec({ plot, ticks: { direction: 'out' } })).items, (it) => it.cls === 'tick-edges'), null);
+  }
+});
+
+test('the numbers stay on the bottom and left whatever edges have ticks, nearer the frame without outward ticks', () => {
+  const at = (ticks) => find(layoutFigure(spec({ plot: PLANES[0], ticks })).items, (it) => it.cls === 'tick-labels').items;
+  const gapBelow = (ticks) => { const L = layoutFigure(spec({ plot: PLANES[0], ticks })); return at(ticks).find((it) => it.anchor === 'middle').y - (L.frame.y + L.frame.h); };
+  const texts = (ticks) => at(ticks).map((it) => `${it.anchor} ${it.runs[0].text}`);
+  for (const ticks of [{ bottom: false, left: false }, { top: false }, { right: true }, { direction: 'out', top: false }]) assert.deepEqual(texts(ticks), texts(undefined));
+  // Out: below the tick (3.6 pt) and a gap of 0.4 em. In: a gap of 0.6 em, so the corner's two numbers stand apart.
+  close(gapBelow({ direction: 'out' }), 3.6 + 3.6 + 0.72 * 9, 1e-9, 'out');
+  close(gapBelow({}), 5.4 + 0.72 * 9, 1e-9, 'in');
+  for (const plot of PLANES) for (const ticks of [{}, { direction: 'out' }]) {
+    const items = find(layoutFigure(spec({ plot, ticks })).items, (it) => it.cls === 'tick-labels').items, x = items.find((it) => it.anchor === 'middle'), y = items.find((it) => it.anchor === 'end');
+    assert.ok(x.y - 0.72 * 9 - y.y >= 0.2 * 9, 'the numbers at the corner are at least 0.2 em apart');
+  }
+  close(gapBelow({ direction: 'out', bottom: false }), gapBelow({}), 1e-9, 'no tick below: no room for one');
 });
 
 test('colorbar on the right: a 1.5 mm gap from the plot, as tall as it, ends labelled vmin and vmax', () => {
@@ -327,7 +432,7 @@ test('colorbar ticks are placed by the norm on both sides, and the bands follow 
       const bar = find(L.items, (it) => it.cls === 'colorbar-frame'), norm = scaler(scale);
       for (const k of all(L.items, (it) => it.cls === 'cbar-end' || it.cls === 'cbar-tick')) {
         const t = norm(k.data.value);
-        if (colorbarPosition === 'right') close(k.y - 0.36 * 7, bar.y + bar.h - t * bar.h, 1e-9, `${scale.scale} ${k.data.value}`);
+        if (colorbarPosition === 'right') close(k.y - 0.36 * 9, bar.y + bar.h - t * bar.h, 1e-9, `${scale.scale} ${k.data.value}`);
         else close(k.x, bar.x + t * bar.w, 1e-9, `${scale.scale} ${k.data.value}`);
       }
       assert.equal(find(L.items, (it) => it.t === 'bands').bands.length, 256);
@@ -344,7 +449,7 @@ test('own colour ranges: one colorbar per dataset, each with its letter', () => 
     assert.match(svg, /class="cbar-letter"[^>]*>B</);
   }
   const big = figureSVG(layoutFigure(spec({ bars: [{ scale: { scale: 'log', min: 1, max: 1e6, soft: 1 }, lut: LUT }] })), RASTER);
-  assert.match(big, /data-value="1000000">10<tspan dy="-2.94" font-size="4.9">6<\/tspan>/);
+  assert.match(big, /data-value="1000000">10<tspan dy="-3.78" font-size="6.3">6<\/tspan>/);
 });
 
 test('a narrow column with large lettering still fits; too small is an error', () => {
@@ -404,23 +509,23 @@ test('tick labels: all of them where they fit, else every 2nd, 4th, 5th … coun
 
 test('small panels: no label overlaps another, every text is on the page or named as cut off', () => {
   const square = { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] };
-  for (const j of JOURNALS) for (const size of j.sizes) for (const part of PARTS) {
+  for (const [f, F] of [[7, 7], [9, 10]]) for (const j of JOURNALS) for (const size of j.sizes) for (const part of PARTS) {
     const widthMm = partWidthMm(size, part.id);
     for (const plot of [spec().plot, square]) for (const colorbarPosition of ['right', 'top']) {
       let L;
-      try { L = layoutFigure(spec({ widthMm, plot, colorbarPosition })); } catch (err) { assert.match(err.message, /too small for its lettering/); continue; }
-      const where = `${size.id} ${part.id} ${colorbarPosition}`, labels = find(L.items, (it) => it.cls === 'tick-labels').items;
-      const x = labels.filter((it) => it.anchor === 'middle').map((it) => [it.x, estimateWidth(it.runs[0].text, 7)]);
+      try { L = layoutFigure(spec({ widthMm, plot, colorbarPosition, fontPt: f, labelPt: F })); } catch (err) { assert.match(err.message, /too small for its lettering/); continue; }
+      const where = `${size.id} ${part.id} ${colorbarPosition} ${f}/${F} pt`, labels = find(L.items, (it) => it.cls === 'tick-labels').items;
+      const x = labels.filter((it) => it.anchor === 'middle').map((it) => [it.x, estimateWidth(it.runs[0].text, f)]);
       for (let i = 1; i < x.length; i++) assert.ok(x[i][0] - x[i - 1][0] >= (x[i][1] + x[i - 1][1]) / 2, `${where}: x labels`);
       const y = labels.filter((it) => it.anchor === 'end').map((it) => it.y);
-      for (let i = 1; i < y.length; i++) assert.ok(Math.abs(y[i] - y[i - 1]) >= 7, `${where}: y labels`);
-      const label = find(L.items, (it) => it.cls === 'cbar-label'), w = estimateWidth(label.runs[0].text, 7);
+      for (let i = 1; i < y.length; i++) assert.ok(Math.abs(y[i] - y[i - 1]) >= f, `${where}: y labels`);
+      const label = find(L.items, (it) => it.cls === 'cbar-label'), w = estimateWidth(label.runs[0].text, F);
       const [lo, hi, max] = label.rot ? [label.y - w / 2, label.y + w / 2, L.heightPt] : [label.x - w / 2, label.x + w / 2, L.widthPt];
       assert.equal(L.cutOff.includes('Intensity (arb. units)'), lo < -0.5 || hi > max + 0.5, `${where}: colorbar label`);
       if (w <= max) assert.ok(lo >= -1e-9 && hi <= max + 1e-9, `${where}: a label that fits is moved onto the page`);
       // The y title, slanted with the plane's edge: on the page or named, by its corners worked out here.
-      const y0 = find(L.items, (it) => it.cls === 'axis-label y'), half = estimateWidth(y0.runs[0].text, 7) / 2, rad = (y0.rot * Math.PI) / 180;
-      const corners = [[-half, 0], [half, 0], [-half, -5.04], [half, -5.04]].map(([p, q]) => [y0.x + p * Math.cos(rad) - q * Math.sin(rad), y0.y + p * Math.sin(rad) + q * Math.cos(rad)]);
+      const y0 = find(L.items, (it) => it.cls === 'axis-label y'), half = estimateWidth(y0.runs[0].text, F) / 2, rad = (y0.rot * Math.PI) / 180;
+      const corners = [[-half, 0], [half, 0], [-half, -0.72 * F], [half, -0.72 * F]].map(([p, q]) => [y0.x + p * Math.cos(rad) - q * Math.sin(rad), y0.y + p * Math.sin(rad) + q * Math.cos(rad)]);
       const out = corners.some(([cx, cy]) => cx < -0.5 || cy < -0.5 || cx > L.widthPt + 0.5 || cy > L.heightPt + 0.5);
       if (out) assert.ok(L.cutOff.includes('K (r.l.u.)'), `${where}: the y title off the page is named`);
     }
@@ -428,12 +533,12 @@ test('small panels: no label overlaps another, every text is on the page or name
 });
 
 test('a slanted axis title is moved along its own edge onto a small page', () => {
-  const L = layoutFigure(spec({ widthMm: 44.5 })), y = find(L.items, (it) => it.cls === 'axis-label y');
+  const L = layoutFigure(spec({ widthMm: 44.5, fontPt: 7 })), y = find(L.items, (it) => it.cls === 'axis-label y');
   assert.ok(Math.abs(y.rot) > 50 && Math.abs(y.rot) < 70, `slanted: ${y.rot}`);
   assert.deepEqual(L.cutOff.filter((t) => t === 'K (r.l.u.)'), []);
   // Still on the line of its own edge: the same distance from it as in a figure where it was not moved.
   const off = (l, it) => { const [[x0, y0], , , [x1, y1]] = l.frame.corners; return Math.abs((x1 - x0) * (it.y - y0) - (y1 - y0) * (it.x - x0)) / Math.hypot(x1 - x0, y1 - y0); };
-  const big = layoutFigure(spec()), yBig = find(big.items, (it) => it.cls === 'axis-label y');
+  const big = layoutFigure(spec({ fontPt: 7 })), yBig = find(big.items, (it) => it.cls === 'axis-label y');
   close(off(L, y), off(big, yBig), 1e-6, 'distance from the edge');
 });
 

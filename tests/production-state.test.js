@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { datasetId, fieldNumber, fieldText, regionKey, titleKey } from '../js/production-state.js';
+import { datasetId, fieldNumber, fieldText, readSession, regionKey, titleKey } from '../js/production-state.js';
 
 test('an empty field is no number, not 0', () => {
   for (const text of ['', ' ', '\t']) assert.ok(Number.isNaN(fieldNumber(text)), JSON.stringify(text));
@@ -49,4 +49,17 @@ test('a typed title belongs to the datasets shown, in order, and the slice', () 
   assert.notEqual(titleKey({ a: t300, shown: [t300] }, 'kl'), alone);
   // The same dataset under another letter keeps its title.
   assert.equal(titleKey({ a: t10, shown: [t300] }, 'hk'), alone);
+});
+
+test('a session from before MOTIF\'s fonts and the two text sizes is read as what it was', () => {
+  assert.deepEqual(readSession({ font: 'sans', fontPt: 7 }), { font: 'Helvetica', fontTyped: false, fontPt: 7, labelPt: 7 });
+  assert.equal(readSession({ font: 'serif' }).font, 'Times New Roman');
+  assert.equal(readSession({ font: 'page' }).font, 'Helvetica');
+  // What is kept now is read as it is.
+  const now = { font: 'Open Sans', fontTyped: false, fontPt: 9, labelPt: 10 };
+  assert.deepEqual(readSession(now), now);
+  // A typed name stays typed, also when it is one of the list; one not in the list is a typed one.
+  assert.deepEqual(readSession({ font: 'Arial', fontTyped: true }), { font: 'Arial', fontTyped: true });
+  assert.deepEqual(readSession({ font: 'Some Font' }), { font: 'Some Font', fontTyped: true });
+  assert.deepEqual(readSession(null), {});
 });

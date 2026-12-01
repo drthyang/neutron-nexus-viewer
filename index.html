@@ -961,7 +961,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
         </div>
         <div class="pr-group">
           <span class="label">Canvas</span>
-          <label class="field" title="The journal's publisher, or None for sizes of your own"><span class="label">Publisher</span><select id="pr-publisher"></select></label>
+          <label class="field" title="The journal's publisher, or None for the default style and sizes of your own"><span class="label">Publisher</span><select id="pr-publisher"></select></label>
           <label class="field" title="Journals with the same rules are listed together"><span class="label">Journal</span><select id="pr-journal"></select></label>
           <div class="pr-row">
             <label class="field"><span class="label">Column</span><select id="pr-column"></select></label>
@@ -977,12 +977,20 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
           <label class="switch" title="The height that keeps the plane's metric (a hexagonal cell keeps its 60°); a fixed height centres the plot, never stretched"><input id="pr-auto-h" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Height from the aspect</span></label>
         </div>
         <div class="pr-group">
-          <span class="label">Text and lines</span>
-          <label class="field"><span class="label">Font</span><select id="pr-family"></select></label>
-          <div class="pr-row">
-            <label class="field" title="4 to 12 pt"><span class="label">Font size (pt)</span><input id="pr-font" class="num" type="number" min="4" max="12" step="0.5" value="7"></label>
+          <span class="label">Text, lines and ticks</span>
+          <label class="field" title="MOTIF's fonts. A font must be on this computer to be seen in the preview and the PNG; the free ones are at fonts.google.com, github.com/IBM/plex and dejavu-fonts.github.io"><span class="label">Font</span><select id="pr-family"></select></label>
+          <label class="field" hidden><span class="label">Font name</span><input id="pr-font-name" type="text" autocomplete="off" spellcheck="false" placeholder="Font name"></label>
+          <p id="pr-font-note" class="note" hidden></p>
+          <div class="pr-row three">
+            <label class="field" title="Numbers on the axes and the colorbar, and the datasets' letters (4 to 12 pt)"><span class="label">Tick labels (pt)</span><input id="pr-font" class="num" type="number" min="4" max="12" step="0.5" value="9"></label>
+            <label class="field" title="Axis titles, the colorbar's label and the figure's title (4 to 12 pt)"><span class="label">Titles (pt)</span><input id="pr-label-pt" class="num" type="number" min="4" max="12" step="0.5" value="10"></label>
             <label class="field" title="Every line: frame, ticks, HKL grid, colorbar (0.25 to 2 pt)"><span class="label">Lines (pt)</span><input id="pr-line" class="num" type="number" min="0.25" max="2" step="0.05" value="0.5"></label>
           </div>
+          <div class="field"><span class="label">Axis ticks point</span>
+            <div id="pr-tick-dir" class="segmented fill sm" role="group" aria-label="Axis ticks' direction" data-value="in"><button type="button" class="on" data-value="in">In</button><button type="button" data-value="out">Out</button></div></div>
+          <div class="field"><span class="label">On the edges</span>
+            <div id="pr-tick-sides" class="segmented fill sm" role="group" aria-label="Edges with ticks" title="The numbers are on the bottom and left"><button type="button" class="on" data-value="bottom" aria-pressed="true">Bottom</button><button type="button" class="on" data-value="top" aria-pressed="true">Top</button><button type="button" class="on" data-value="left" aria-pressed="true">Left</button><button type="button" data-value="right" aria-pressed="false">Right</button></div></div>
+          <div class="inline"><button id="pr-style" class="btn btn-ghost btn-xs" type="button" title="Tick labels 9 pt, titles 10 pt, lines 0.5 pt, ticks in on the bottom, top and left. A chosen journal stays, and what is outside its rules is named.">Default style</button></div>
         </div>
         <div class="pr-group">
           <span class="label">Colorbar</span>
@@ -1011,7 +1019,7 @@ body.dragging.drop-b::after { content: "Drop to compare as dataset " attr(data-d
           <span class="label">Export</span>
           <div class="pr-export">
             <button id="pr-svg" class="btn btn-ghost" type="button" title="Vector SVG with live text; the slice is a raster inside it" disabled>Save SVG</button>
-            <button id="pr-pdf" class="btn btn-ghost" type="button" title="Vector PDF with its fonts embedded (Arimo or Tinos, loaded the first time); the slice is a raster inside it">Prepare PDF</button>
+            <button id="pr-pdf" class="btn btn-ghost" type="button" title="Vector PDF with its fonts embedded (loaded the first time); the slice is a raster inside it">Prepare PDF</button>
             <button id="pr-png" class="btn btn-primary" type="button" title="The whole figure at the chosen dpi" disabled>Save PNG</button>
           </div>
           <p id="pr-file-note" class="note" hidden></p>

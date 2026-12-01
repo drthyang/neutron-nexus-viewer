@@ -5,9 +5,10 @@ import test from 'node:test';
 
 import fontkit from '@pdf-lib/fontkit';
 
-import { estimateWidth, FONTS, LINE_PT, layoutFigure, PT_PER_MM } from '../js/figure.js';
+import { estimateWidth, FONT_PT, LABEL_PT, LINE_PT, layoutFigure, PT_PER_MM } from '../js/figure.js';
+import { PDF_FONTS } from '../js/fonts.js';
 import {
-  CAP_HEIGHT, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
+  capHeightOf, fontUnjudged, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
 } from '../js/journals.js';
 
 const require = createRequire(import.meta.url);
@@ -41,40 +42,41 @@ test('a share of a column: rounded to 0.01 of its unit', () => {
 });
 
 test('the PDF fonts: the height of a capital is that of the font files', () => {
-  for (const [family, pkg, file] of [['sans', 'arimo', 'Arimo_400Regular'], ['serif', 'tinos', 'Tinos_400Regular']]) {
+  for (const [family, pkg, file] of [['arimo', 'arimo', 'Arimo_400Regular'], ['tinos', 'tinos', 'Tinos_400Regular']]) {
     const font = fontkit.create(readFileSync(require.resolve(`@expo-google-fonts/${pkg}/400Regular/${file}.ttf`)));
     const height = font.glyphForCodePoint('H'.codePointAt(0)).bbox.maxY / font.unitsPerEm;
-    assert.ok(Math.abs(height - CAP_HEIGHT[family]) < 1e-3, `${family}: ${height}`);
+    assert.ok(Math.abs(height - PDF_FONTS[family].cap) < 1e-3, `${family}: ${height}`);
   }
-  for (const [k, f] of Object.entries(FONTS)) assert.equal(CAP_HEIGHT[k], CAP_HEIGHT[f.pdf], k);
+  // The figure's font counts with the capitals of the font the PDF has for it (tools/check_fonts.mjs checks the others).
+  for (const [font, key] of [['Helvetica', 'arimo'], ['Avenir', 'arimo'], ['Times New Roman', 'tinos'], ['Open Sans', 'openSans'], ['Some Font', 'arimo']]) assert.equal(capHeightOf(font), PDF_FONTS[key].cap, font);
 });
 
 test('text: the size in pt where a journal gives one; capitals 2 mm high in Physical Review, from the font', () => {
-  assert.equal(journalTextPt(journalById('nature'), CAP_HEIGHT.sans), 7);
+  assert.equal(journalTextPt(journalById('nature'), capHeightOf('Helvetica')), 7);
   // 2 mm = 5.669 pt: over 0.688 (Arimo) 8.24, so 8.5 pt; over 0.6548 (Tinos) 8.66, so 9 pt.
-  assert.equal(journalTextPt(journalById('aps'), CAP_HEIGHT.sans), 8.5);
-  assert.equal(journalTextPt(journalById('aps'), CAP_HEIGHT.serif), 9);
+  assert.equal(journalTextPt(journalById('aps'), capHeightOf('Helvetica')), 8.5);
+  assert.equal(journalTextPt(journalById('aps'), capHeightOf('Times New Roman')), 9);
   for (const cap of [0.6, 0.65, 0.688, 0.72, 0.75]) assert.ok((journalTextPt(journalById('aps'), cap) * cap) / PT_PER_MM >= 2);
   // A size that is exactly a half point stays it.
   assert.equal(journalTextPt(journalById('aps'), (2 * PT_PER_MM) / 8), 8);
 });
 
 /** A figure as the panel makes it when the template is chosen. */
-const chosen = (j, font = 'sans', over = {}) => {
-  const fontPt = journalTextPt(j, CAP_HEIGHT[font]);
-  return { fontPt, supPt: Math.min(fontPt, Math.max(0.7 * fontPt, supMinPt(j))), cap: CAP_HEIGHT[font], lineWidthPt: journalLinePt(j, LINE_PT.initial), dpi: 1200, widthMm: partWidthMm(j.sizes[0], '1'), heightMm: 80, font, ...over };
+const chosen = (j, font = 'Helvetica', over = {}) => {
+  const fontPt = journalTextPt(j, capHeightOf(font));
+  return { fontPt, supPt: Math.min(fontPt, Math.max(0.7 * fontPt, supMinPt(j))), cap: capHeightOf(font), lineWidthPt: journalLinePt(j, LINE_PT.initial), dpi: 1200, widthMm: partWidthMm(j.sizes[0], '1'), heightMm: 80, font, ...over };
 };
 
 test('a template sets values inside its own rules, superscripts included', () => {
   for (const j of JOURNALS) {
     assert.deepEqual(journalProblems(j, chosen(j)), [], j.id);
     // Arial and Helvetica have taller capitals than Arimo: at Arimo's size they keep to the rules too.
-    assert.deepEqual(journalProblems(j, chosen(j, 'sans', { cap: 0.72 })), [], `${j.id}, Helvetica`);
+    assert.deepEqual(journalProblems(j, chosen(j, 'Helvetica', { cap: 0.72 })), [], `${j.id}, Helvetica`);
   }
 });
 
 test('what is outside a journal’s rules is named, and only that', () => {
-  const problems = (id, over) => journalProblems(journalById(id), chosen(journalById(id), over.font ?? 'sans', over));
+  const problems = (id, over) => journalProblems(journalById(id), chosen(journalById(id), over.font ?? 'Helvetica', over));
   assert.deepEqual(problems('nature', { fontPt: 8 }), ['text 8 pt (at most 7 pt)']);
   assert.deepEqual(problems('nature', { fontPt: 4.5 }), ['text 4.5 pt (at least 5 pt)']);
   assert.deepEqual(problems('nature', { supPt: 4.9 }), ['superscripts 4.9 pt (at least 5 pt)']);
@@ -88,11 +90,29 @@ test('what is outside a journal’s rules is named, and only that', () => {
   assert.deepEqual(problems('iucr', { fontPt: 13 }), ['capitals 3.16 mm high (at most 3 mm)']);
   assert.deepEqual(problems('ncomms', { widthMm: 190 }), ['19 cm wide (at most 18 cm)']);
   assert.deepEqual(problems('ammin', { lineWidthPt: 0.5 }), ['lines 0.5 pt (thicker than 0.5 pt)']);
-  assert.deepEqual(problems('ammin', { font: 'serif' }), ['the font (sans serif)']);
-  assert.deepEqual(problems('jpcm', { font: 'page' }), ['the font (Helvetica or Times)']);
+  for (const font of ['Times New Roman', 'Georgia', 'Palatino', 'IBM Plex Serif', 'IBM Plex Mono']) for (const id of ['ncomms', 'ammin']) assert.deepEqual(problems(id, { font }), ['the font (sans serif)'], `${id} ${font}`);
+  for (const font of ['Open Sans', 'Avenir', 'DejaVu Sans', 'Menlo']) for (const id of ['ncomms', 'ammin']) assert.deepEqual(problems(id, { font }), [], `${id} ${font}`);
+  for (const font of ['Open Sans', 'Avenir', 'Some Font']) assert.deepEqual(problems('jpcm', { font }), ['the font (Times, Helvetica, Courier or Symbol)'], font);
+  for (const font of ['Helvetica', 'Arial', 'Times New Roman', 'Courier']) assert.deepEqual(problems('jpcm', { font }), [], font);
+  // A font not known here is not judged where the rule is a kind of typeface: the panel says so.
+  assert.deepEqual(problems('ammin', { font: 'Some Font' }), []);
+  assert.deepEqual(['Some Font', 'Open Sans', 'Georgia'].map((font) => fontUnjudged(journalById('ammin'), font)), [true, false, false]);
+  assert.equal(fontUnjudged(journalById('nature'), 'Some Font'), false);
   assert.deepEqual(problems('elsevier', { supPt: 4.9 }), ['superscripts 4.9 pt (at least 6 pt)']);
   // Science gives no rule for lines, resolution or height.
   assert.deepEqual(problems('science', { lineWidthPt: 0.1, dpi: 72, heightMm: 240 }), []);
+});
+
+test('two text sizes: the smaller is held to the least, the larger to the greatest', () => {
+  const problems = (id, fontPt, labelPt) => journalProblems(journalById(id), chosen(journalById(id), 'Helvetica', { fontPt, labelPt, supPt: null }));
+  assert.deepEqual(problems('nature', 7, 8), ['text 8 pt (at most 7 pt)']);
+  assert.deepEqual(problems('nature', 4, 7), ['text 4 pt (at least 5 pt)']);
+  assert.deepEqual(problems('nature', 4, 8), ['text 4 pt (at least 5 pt)', 'text 8 pt (at most 7 pt)']);
+  assert.deepEqual(problems('aps', 7, 10), ['capitals 1.7 mm high (at least 2 mm)']);
+  assert.deepEqual(problems('aps', 10, 7), ['capitals 1.7 mm high (at least 2 mm)']);
+  // The default style, 9 and 10 pt: over the limit at Nature's journals, inside the rules of the others.
+  const over = JOURNALS.filter((j) => problems(j.id, FONT_PT.initial, LABEL_PT.initial).length).map((j) => j.id);
+  assert.deepEqual(over, ['nature', 'ncomms']);
 });
 
 test('lines: the width given where the rule allows it, else the nearest allowed', () => {
@@ -106,7 +126,7 @@ test('lines: the width given where the rule allows it, else the nearest allowed'
 test('superscripts keep to the journal’s smallest character in the layout, and not above the text', () => {
   const LUT = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
   const layout = (over) => layoutFigure({
-    widthMm: 89, heightMm: null, font: 'sans', background: 'white', title: '', colorbarLabel: 'I', colorbarPosition: 'right',
+    widthMm: 89, heightMm: null, font: 'Helvetica', background: 'white', title: '', colorbarLabel: 'I', colorbarPosition: 'right',
     plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] }, xLabel: 'H', yLabel: 'K',
     bars: [{ scale: { scale: 'log', min: 1e-5, max: 5e6, soft: 1 }, lut: LUT, letter: '' }], ...over,
   }, estimateWidth);

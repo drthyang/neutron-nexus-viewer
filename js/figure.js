@@ -5,10 +5,15 @@
 // raster made by rasterize() at the chosen dpi, nearest neighbour from the bins.
 // Pure functions: app.js gathers what the view shows, production-ui.js the choices.
 
+import { fontCss, fontName } from './fonts.js';
 import { colorTicks, niceStep, niceTicks, scaler } from './scale.js';
 
-/** Font size in pt: 7 by default. */
-export const FONT_PT = { min: 4, max: 12, initial: 7 };
+/** Size of the tick labels (the axes' and the colorbar's) in pt: 9 by default. */
+export const FONT_PT = { min: 4, max: 12, initial: 9 };
+/** Size of the axis titles, the colorbar's label and the figure's title in pt: 10 by default. */
+export const LABEL_PT = { min: 4, max: 12, initial: 10 };
+/** The axes' ticks: pointing in (or 'out'), on the bottom, top and left edges by default. The numbers are always on the bottom and left. */
+export const TICKS = { direction: 'in', bottom: true, top: true, left: true, right: false };
 /** Line width in pt, for every line drawn: 0.5 by default. */
 export const LINE_PT = { min: 0.25, max: 2, initial: 0.5 };
 /** The raster's resolution: 1200 dpi by default. */
@@ -20,12 +25,6 @@ export const HEIGHT_MM = { min: 20, max: 250 };
 export const MAX_AUTO_HEIGHT_MM = 170;
 /** The gap between the plot and its colorbar, in mm. */
 export const COLORBAR_GAP_MM = 1.5;
-/** Font styles: the SVG's live text uses `css`; the PDF embeds `pdf` (Arimo or Tinos, metric-compatible with Arial and Times). */
-export const FONTS = {
-  sans: { label: 'Helvetica / Arial', css: 'Helvetica, Arial, "Liberation Sans", Arimo, sans-serif', pdf: 'sans' },
-  serif: { label: 'Times', css: '"Times New Roman", Times, "Liberation Serif", Tinos, serif', pdf: 'serif' },
-  page: { label: 'Page font', css: '-apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, sans-serif', pdf: 'sans' },
-};
 export const PT_PER_MM = 72 / 25.4;
 export const MM_PER_IN = 25.4;
 
@@ -133,8 +132,10 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 /**
  * The figure laid out on its page. `spec`:
  * - widthMm; heightMm (null: from the plot's aspect, keeping the plane's metric)
- * - fontPt, supMinPt (the smallest a superscript is set), font ('sans' | 'serif' | 'page'),
- *   lineWidthPt, background ('white' | 'transparent')
+ * - fontPt (tick labels), labelPt (axis titles, colorbar label, title; fontPt without it),
+ *   supMinPt (the smallest a superscript is set), font (a name, fonts.js), lineWidthPt,
+ *   background ('white' | 'transparent')
+ * - ticks: { direction ('in' | 'out'), bottom, top, left, right } (TICKS without it)
  * - title ('' for none), colorbar (false: none drawn, and no room kept for one),
  *   colorbarLabel, colorbarPosition ('right' | 'top')
  * - plot: { lx, ly, cos, equal, u: [u0, u1], v: [v0, v1] }: the plane's geometry
@@ -151,9 +152,13 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
  * any), `cutOff` the texts that do not fit on the page.
  */
 export function layoutFigure(spec, measure = estimateWidth) {
-  const f = spec.fontPt ?? FONT_PT.initial, lw = spec.lineWidthPt ?? LINE_PT.initial;
+  // f: the tick labels' size, F: the axis titles'.
+  const f = spec.fontPt ?? FONT_PT.initial, F = spec.labelPt ?? spec.fontPt ?? LABEL_PT.initial, lw = spec.lineWidthPt ?? LINE_PT.initial;
   const sup = supSize(f, spec.supMinPt);
-  const pad = 0.4 * f, tick = Math.max(2.5, 0.4 * f), gap = COLORBAR_GAP_MM * PT_PER_MM, barW = Math.max(4, 0.9 * f);
+  const pad = 0.4 * f, tick = Math.max(2.5, 0.4 * f), barW = Math.max(4, 0.9 * f);
+  const ticksOn = { ...TICKS, ...spec.ticks }, inward = ticksOn.direction !== 'out';
+  // The room outward ticks take beyond each edge of the plot; inward ones take none.
+  const out = Object.fromEntries(['bottom', 'top', 'left', 'right'].map((side) => [side, !inward && ticksOn[side] ? tick : 0]));
   const W = spec.widthMm * PT_PER_MM;
   const { lx, ly, cos, equal } = spec.plot, [u0, u1] = spec.plot.u, [v0, v1] = spec.plot.v;
   if (!(u1 > u0 && v1 > v0)) throw new Error('Each region needs its minimum below its maximum.');
@@ -169,15 +174,18 @@ export function layoutFigure(spec, measure = estimateWidth) {
   const yTickW = Math.max(0, ...yTicks.map((t) => measure(tickText(t), f)));
 
   const bars = spec.colorbar === false ? [] : spec.bars, right = spec.colorbarPosition !== 'top';
+  const gap = COLORBAR_GAP_MM * PT_PER_MM + (right ? out.right : out.top);
   const lettered = bars.some((b) => b.letter);
   const labelW = (k) => runsWidth(k.runs, f, measure, sup);
   const hExtent = (runs) => runsWidth(runs, f, measure, sup) + 0.6 * f;
   const ticksFor = (bar, len) => colorbarTicks(bar.scale, len, f, right ? undefined : hExtent);
 
   // Margins (pt). Left: y title, tick labels, ticks. Bottom: ticks, tick labels, x title.
-  const left = pad + f + 1.2 * pad + yTickW + pad + tick;
-  const bottom = tick + pad + f + 1.2 * pad + f + pad;
-  const titleH = spec.title ? 2 * f : 0;
+  const left = pad + F + 1.2 * pad + yTickW + pad + out.left;
+  // Without ticks below it, the x numbers stand a little lower, clear of the y number at the corner.
+  const xPad = out.bottom ? pad : 1.5 * pad;
+  const bottom = out.bottom + xPad + f + 1.2 * pad + F + pad;
+  const titleH = spec.title ? 2 * F : 0;
   // A colorbar on the right: per bar, the gap, the bar, ticks and labels; the label once, after the last.
   const blockW = (ticks) => barW + tick + pad + Math.max(0, ...ticks.filter((k) => k.runs).map(labelW));
   // A colorbar on top: per bar, the gap (0.8 em between bars), the bar, ticks and a line of labels; the label once, above.
@@ -186,16 +194,16 @@ export function layoutFigure(spec, measure = estimateWidth) {
     if (!bars.length) {
       // No colorbar: room only for the part of an x tick label past the plot's right edge (`len` is its width).
       const over = Math.max(0, ...xTicks.map((t) => measure(tickText(t), f) / 2 - ((xmax - wx(t, v0)) * len) / (xmax - xmin)));
-      return { top: titleH + 0.8 * f, right: Math.max(pad, over) + 0.2 * f };
+      return { top: titleH + 0.8 * f + out.top, right: Math.max(pad + out.right, over) + 0.2 * f };
     }
     if (right) {
-      const r = bars.reduce((w, b) => w + gap + blockW(ticksFor(b, len)), 0) + 1.2 * pad + f + pad;
-      return { top: titleH + (lettered ? 1.7 * f : 0.8 * f), right: r };
+      const r = bars.reduce((w, b, i) => w + (i ? COLORBAR_GAP_MM * PT_PER_MM : gap) + blockW(ticksFor(b, len)), 0) + 1.2 * pad + F + pad;
+      return { top: titleH + Math.max(lettered ? 1.7 * f : 0.8 * f, 0.8 * f + out.top), right: r };
     }
     const lastX = xTicks.length && Math.abs(xTicks.at(-1) - u1) < 1e-9 ? measure(tickText(xTicks.at(-1)), f) / 2 : 0;
     const endW = Math.max(0, ...bars.map((b) => runsWidth(numberRuns(b.scale.max), f, measure, sup) / 2));
     const stack = gap + bars.length * blockH + (bars.length - 1) * 0.8 * f;
-    return { top: titleH + pad + f + 1.2 * pad + stack, right: Math.max(pad, lastX, endW) + 0.2 * f };
+    return { top: titleH + pad + F + 1.2 * pad + stack, right: Math.max(pad + out.right, lastX, endW) + 0.2 * f };
   };
 
   // The plot area: the plane's metric kept (a plane whose axes share units is never stretched).
@@ -231,7 +239,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
   const corners = box.map(([u, v]) => P(u, v));
   const map = { ox, oy, sx, sy, lx, ly, cos, sin };
 
-  const text = (runs, x, y, o = {}) => ({ t: 'text', runs, x, y, anchor: o.anchor ?? 'start', rot: o.rot ?? 0, bold: !!o.bold, cls: o.cls, data: o.data, fill: o.fill });
+  const text = (runs, x, y, o = {}) => ({ t: 'text', runs, x, y, anchor: o.anchor ?? 'start', rot: o.rot ?? 0, bold: !!o.bold, cls: o.cls, data: o.data, fill: o.fill, size: o.size ?? f });
   const items = [];
   if (spec.background !== 'transparent') items.push({ t: 'rect', id: 'background', x: 0, y: 0, w: W, h: H, fill: '#ffffff' });
 
@@ -268,30 +276,46 @@ export function layoutFigure(spec, measure = estimateWidth) {
   }
   items.push({ t: 'g', id: 'plot', data: { 'region-u': `${u0} ${u1}`, 'region-v': `${v0} ${v1}` }, items: plot });
 
-  // Axes: the frame, outward ticks on the bottom and left edges, tick labels and the axis titles.
-  const axes = [{ t: 'poly', cls: 'frame', pts: corners, stroke: '#000000', width: lw }];
+  // Axes: the frame, the ticks on the edges chosen, the tick labels (bottom and left) and the axis titles.
+  const axes = [];
   const tickSegs = [], labels = [];
   const xLabels = clearTicks(xTicks, (t) => P(t, v0)[0], (t) => measure(tickText(t), f) + 0.25 * f);
   const yLabels = clearTicks(yTicks, (t) => P(u0, t)[1], () => 1.05 * f);
+  // An inward tick runs along the other axis, so in an oblique plane it stays inside the frame; an outward one is upright
+  // on the bottom and top and level on the left and right. `to`: its direction (inward) from the edge, on the page.
+  const upV = [corners[3][0] - corners[0][0], corners[3][1] - corners[0][1]], vLen = Math.hypot(...upV);
+  const alongV = [upV[0] / vLen, upV[1] / vLen];
+  // Inward ticks lie on the slice: a light edge keeps the black ones in sight on dark data (not at a corner, on the frame).
+  const edgeSegs = [], isEnd = (t, lo, hi) => Math.min(Math.abs(t - lo), Math.abs(t - hi)) < 1e-9 * (hi - lo);
+  const tickAt = (side, [a, b], to, outward, atCorner) => {
+    if (!ticksOn[side]) return;
+    const [dx, dy] = inward ? to : outward, seg = [[a, b], [a + tick * dx, b + tick * dy]];
+    tickSegs.push(seg);
+    if (inward && !atCorner) edgeSegs.push(seg);
+  };
   for (const t of xTicks) {
     const [a, b] = P(t, v0);
-    tickSegs.push([[a, b], [a, b + tick]]);
-    if (xLabels.has(t)) labels.push(text([{ text: tickText(t) }], a, b + tick + pad + 0.72 * f, { anchor: 'middle' }));
+    tickAt('bottom', [a, b], alongV, [0, 1], isEnd(t, u0, u1));
+    tickAt('top', P(t, v1), [-alongV[0], -alongV[1]], [0, -1], isEnd(t, u0, u1));
+    if (xLabels.has(t)) labels.push(text([{ text: tickText(t) }], a, b + out.bottom + xPad + 0.72 * f, { anchor: 'middle' }));
   }
   for (const t of yTicks) {
     const [a, b] = P(u0, t);
-    tickSegs.push([[a, b], [a - tick, b]]);
-    if (yLabels.has(t)) labels.push(text([{ text: tickText(t) }], a - tick - pad, b + 0.36 * f, { anchor: 'end' }));
+    tickAt('left', [a, b], [1, 0], [-1, 0], isEnd(t, v0, v1));
+    tickAt('right', P(u1, t), [-1, 0], [1, 0], isEnd(t, v0, v1));
+    if (yLabels.has(t)) labels.push(text([{ text: tickText(t) }], a - out.left - pad, b + 0.36 * f, { anchor: 'end' }));
   }
+  if (edgeSegs.length) axes.push({ t: 'segs', cls: 'tick-edges', segs: edgeSegs, stroke: '#ffffff', opacity: 0.85, width: 3 * lw });
+  axes.push({ t: 'poly', cls: 'frame', pts: corners, stroke: '#000000', width: lw });
   axes.push({ t: 'segs', cls: 'ticks', segs: tickSegs, stroke: '#000000', width: lw });
   axes.push({ t: 'g', cls: 'tick-labels', items: labels });
   const [bx, by] = P((u0 + u1) / 2, v0);
-  axes.push(text([{ text: spec.xLabel }], bx, by + tick + pad + f + 1.2 * pad + 0.72 * f, { anchor: 'middle', cls: 'axis-label x' }));
+  axes.push(text([{ text: spec.xLabel }], bx, by + out.bottom + xPad + f + 1.2 * pad + 0.72 * F, { anchor: 'middle', cls: 'axis-label x', size: F }));
   // The y title runs along the left edge (slanted with it in an oblique plane), outside the tick labels.
   const [ax0, ay0] = P(u0, v0), [ax1, ay1] = P(u0, v1);
   const len = Math.hypot(ax1 - ax0, ay1 - ay0), nx = (ay1 - ay0) / len, ny = -(ax1 - ax0) / len;
-  const off = tick + pad + yTickW + 1.2 * pad + 0.28 * f, angle = (Math.atan2(ay1 - ay0, ax1 - ax0) * 180) / Math.PI;
-  axes.push(text([{ text: spec.yLabel }], (ax0 + ax1) / 2 + off * nx, (ay0 + ay1) / 2 + off * ny, { anchor: 'middle', rot: angle, cls: 'axis-label y' }));
+  const off = out.left + pad + yTickW + 1.2 * pad + 0.28 * F, angle = (Math.atan2(ay1 - ay0, ax1 - ax0) * 180) / Math.PI;
+  axes.push(text([{ text: spec.yLabel }], (ax0 + ax1) / 2 + off * nx, (ay0 + ay1) / 2 + off * ny, { anchor: 'middle', rot: angle, cls: 'axis-label y', size: F }));
   items.push({ t: 'g', id: 'axes', items: axes });
 
   // Colorbars, directly beside the plot: as tall as it on the right, as wide as its top edge on top.
@@ -323,12 +347,12 @@ export function layoutFigure(spec, measure = estimateWidth) {
   if (bars.length && right) {
     let x = fx1;
     bars.forEach((bar, i) => {
-      x += gap;
+      x += i ? COLORBAR_GAP_MM * PT_PER_MM : gap;
       const ticks = ticksFor(bar, ah), rect = { x, y: fy, w: barW, h: ah };
       cb.push(barGroup(bar, i, rect, ticks, (t) => fy1 - t * ah, false));
       x += blockW(ticks);
     });
-    cb.push(text([{ text: spec.colorbarLabel }], x + 1.2 * pad + 0.72 * f, (fy + fy1) / 2, { anchor: 'middle', rot: -90, cls: 'cbar-label' }));
+    cb.push(text([{ text: spec.colorbarLabel }], x + 1.2 * pad + 0.72 * F, (fy + fy1) / 2, { anchor: 'middle', rot: -90, cls: 'cbar-label', size: F }));
   } else if (bars.length) {
     // Along the top edge of the frame (which an oblique plane shifts sideways).
     const [tx0] = corners[3], [tx1] = corners[2], width = tx1 - tx0;
@@ -339,18 +363,18 @@ export function layoutFigure(spec, measure = estimateWidth) {
       cb.push(barGroup(bar, i, rect, ticksFor(bar, width), (t) => tx0 + t * width, true));
       y -= tick + pad + f;
     });
-    cb.push(text([{ text: spec.colorbarLabel }], (tx0 + tx1) / 2, y - 1.2 * pad - 0.28 * f, { anchor: 'middle', cls: 'cbar-label' }));
+    cb.push(text([{ text: spec.colorbarLabel }], (tx0 + tx1) / 2, y - 1.2 * pad - 0.28 * F, { anchor: 'middle', cls: 'cbar-label', size: F }));
   }
   if (bars.length) items.push({ t: 'g', id: 'colorbar', data: { position: right ? 'right' : 'top' }, items: cb });
 
-  if (spec.title) items.push({ t: 'g', id: 'title', items: [text([{ text: spec.title }], fx, 1.25 * f, { bold: true })] });
+  if (spec.title) items.push({ t: 'g', id: 'title', items: [text([{ text: spec.title }], fx, 1.25 * F, { bold: true, size: F })] });
 
   // An axis title or colorbar label longer than its edge is moved along itself back onto the page (it may stand off
   // centre); texts that still do not fit are named, so no figure is saved with a cut-off label unnoticed.
   const texts = [];
   const walk = (list) => { for (const it of list) if (it.t === 'text') texts.push(it); else if (it.items) walk(it.items); };
   walk(items);
-  const boxOf = (it) => textBox(it, f, runsWidth(it.runs, f, measure, sup));
+  const boxOf = (it) => textBox(it, it.size, runsWidth(it.runs, it.size, measure, sup));
   for (const it of texts.filter((x) => /axis-label|cbar-label/.test(x.cls ?? ''))) {
     // The smallest move along the text's own direction that brings its box onto the page, if there is one.
     const [x0, y0, x1, y1] = boxOf(it), a = ((it.rot ?? 0) * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
@@ -375,7 +399,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
   return {
     widthPt: W, heightPt: H, widthMm: spec.widthMm, heightMm: H / PT_PER_MM,
     supPt: texts.some((it) => it.runs.some((r) => r.sup)) ? sup : null, supSize: sup, cutOff,
-    fontPt: f, lineWidthPt: lw, font: FONTS[spec.font] ? spec.font : 'sans', background: spec.background,
+    fontPt: f, labelPt: F, lineWidthPt: lw, ticks: ticksOn, font: fontName(spec.font), background: spec.background,
     region: { u: [u0, u1], v: [v0, v1] }, frame: { x: fx, y: fy, w: aw, h: ah, corners }, map,
     missing: spec.missing ?? '#e8ecf1', description: spec.description ?? '', items,
   };
@@ -477,6 +501,7 @@ function svgText(it, layout) {
   if (it.cls) attrs.push(`class="${it.cls}"`);
   for (const [k, v] of Object.entries(it.data ?? {})) attrs.push(`data-${k}="${esc(v)}"`);
   if (it.anchor !== 'start') attrs.push(`text-anchor="${it.anchor}"`);
+  if (it.size !== layout.fontPt) attrs.push(`font-size="${num(it.size)}"`);
   if (it.bold) attrs.push('font-weight="bold"');
   if (it.fill) attrs.push(`fill="${it.fill}"`);
   if (it.rot) attrs.push(`transform="rotate(${num(it.rot)} ${num(it.x)} ${num(it.y)})"`);
@@ -524,7 +549,7 @@ export function figureSVG(layout, raster) {
   };
   const body = layout.items.map(draw).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n`
-    + `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${num(layout.widthMm)}mm" height="${num(layout.heightMm)}mm" viewBox="0 0 ${num(layout.widthPt)} ${num(layout.heightPt)}" font-family='${FONTS[layout.font].css}' font-size="${num(layout.fontPt)}" fill="#000000">\n`
+    + `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${num(layout.widthMm)}mm" height="${num(layout.heightMm)}mm" viewBox="0 0 ${num(layout.widthPt)} ${num(layout.heightPt)}" font-family='${fontCss(layout.font)}' font-size="${num(layout.fontPt)}" fill="#000000">\n`
     + `<desc>${esc(layout.description)}</desc>\n<defs>${defs.join('')}</defs>\n${body}\n</svg>\n`;
 }
 

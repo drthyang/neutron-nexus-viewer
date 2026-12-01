@@ -1,33 +1,63 @@
 // The figure as a PDF: the display list of figure.js layoutFigure() drawn with
 // pdf-lib, on a page of the figure's size in pt, so it carries the same content
-// as the SVG. Lines, shapes and text are vector; the text is set in Arimo or
-// Tinos (metric-compatible with Arial and Times), embedded whole, so every glyph
-// (−, ×, Å⁻¹, Δ) is in the file. (pdf-lib 1.17.1's subsetting drops the outlines
-// of these fonts' glyphs: the text extracts but shows blank, so it is not used.)
+// as the SVG. Lines, shapes and text are vector; the text is set in the font the
+// figure's stands for in a PDF (fonts.js pdfFont), and characters that font lacks
+// (the ⁻ of Å⁻¹ in Open Sans, Greek in Lato) in its kind's font, so every one
+// (−, ×, Å⁻¹, Δ) is drawn. The weights used are embedded whole. (pdf-lib 1.17.1's
+// subsetting drops the outlines of these fonts' glyphs: the text extracts but
+// shows blank, so it is not used.)
 // The slice is one RGB image of rasterize()'s pixels, marked not to be
 // interpolated, so viewers show the bins sharp at any zoom. Pure: the caller
 // passes pdf-lib, fontkit and the font files (production-ui.js loads them from
 // jsDelivr; the tests from node_modules).
 
-import { FONTS, SUP_RISE } from './figure.js';
+import { SUP_RISE } from './figure.js';
+import { paddedFont, pdfFallback, pdfFont } from './fonts.js';
 
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
 /**
  * The PDF's bytes. `layout` from layoutFigure(); `raster`: { pixels (RGBA, from
- * rasterize()), width, height }; `lib`: { PDFLib, fontkit }; `fonts`: { sans:
- * { regular, bold }, serif: { regular, bold } } as font file bytes (only the
- * layout's font family is read). `info`: { title, creator } for the document.
+ * rasterize()), width, height }; `lib`: { PDFLib, fontkit }; `fonts`: the font
+ * files' bytes, { [key of fonts.js PDF_FONTS]: { regular, bold } }, of the layout's
+ * pdfFont() and pdfFallback(). `info`: { title, creator } for the document.
  */
 export async function figurePDF(layout, raster, lib, fonts, info = {}) {
   const P = lib.PDFLib;
   const pdf = await P.PDFDocument.create();
   pdf.registerFontkit(lib.fontkit);
-  const family = fonts[FONTS[layout.font].pdf];
-  // Named by the font's PostScript name (no subset tag: the whole font is embedded).
-  const embed = (bytes) => pdf.embedFont(bytes, { subset: false, customName: lib.fontkit.create(bytes).postscriptName });
-  const regular = await embed(family.regular);
-  const bold = await embed(family.bold);
+  // The text in pieces, each in the font that has its characters, and the fonts and weights they need (no other is embedded).
+  const keys = [...new Set([pdfFont(layout.font), pdfFallback(layout.font)])], faces = new Map();
+  const face = (key, weight) => {
+    const id = `${key} ${weight}`;
+    if (!faces.has(id)) {
+      const bytes = paddedFont(fonts[key][weight]);
+      faces.set(id, { bytes, kit: lib.fontkit.create(bytes), used: false, font: null });
+    }
+    return faces.get(id);
+  };
+  const pieces = (text, weight) => {
+    const list = [];
+    for (const ch of text) {
+      const has = keys.find((key) => face(key, weight).kit.hasGlyphForCodePoint(ch.codePointAt(0))) ?? keys[0];
+      if (list.at(-1)?.key === has) list.at(-1).text += ch;
+      else list.push({ key: has, text: ch });
+    }
+    return list.map(({ key, text: t }) => ({ face: face(key, weight), text: t }));
+  };
+  const mark = (items) => {
+    for (const it of items) {
+      if (it.items) mark(it.items);
+      if (it.t === 'text') for (const r of it.runs) for (const p of pieces(r.text, it.bold ? 'bold' : 'regular')) p.face.used = true;
+    }
+  };
+  mark(layout.items);
+  for (const x of faces.values()) {
+    if (!x.used) continue;
+    // Named by the font's PostScript name (no subset tag: the whole font is embedded). No ligatures: their glyphs would
+    // not read back as the letters.
+    x.font = await pdf.embedFont(x.bytes, { subset: false, customName: x.kit.postscriptName, features: { liga: false, clig: false, dlig: false } });
+  }
   pdf.setTitle(info.title ?? 'Figure');
   pdf.setSubject(layout.description);
   pdf.setCreator(info.creator ?? 'NeXus Viewer');
@@ -80,18 +110,18 @@ export async function figurePDF(layout, raster, lib, fonts, info = {}) {
   };
 
   function drawText(it) {
-    const font = it.bold ? bold : regular, size = layout.fontPt;
-    const parts = it.runs.map((r) => {
-      const s = r.sup ? layout.supSize : size;
-      return { text: r.text, size: s, rise: r.sup ? SUP_RISE * size : 0, w: font.widthOfTextAtSize(r.text, s) };
-    });
+    const size = it.size;
+    const parts = it.runs.flatMap((r) => pieces(r.text, it.bold ? 'bold' : 'regular').map((p) => {
+      const s = r.sup ? layout.supSize : size, { font } = p.face;
+      return { text: p.text, font, size: s, rise: r.sup ? SUP_RISE * layout.fontPt : 0, w: font.widthOfTextAtSize(p.text, s) };
+    }));
     const total = parts.reduce((w, p) => w + p.w, 0);
     let dx = it.anchor === 'middle' ? -total / 2 : it.anchor === 'end' ? -total : 0;
     const a = ((it.rot ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
     for (const p of parts) {
       // Along the (rotated) baseline by dx, and up from it by the superscript's rise.
       const x = it.x + dx * c + p.rise * s, y = it.y + dx * s - p.rise * c;
-      page.drawText(p.text, { x, y: H - y, size: p.size, font, color: color(it.fill ?? '#000000'), rotate: P.degrees(-(it.rot ?? 0)) });
+      page.drawText(p.text, { x, y: H - y, size: p.size, font: p.font, color: color(it.fill ?? '#000000'), rotate: P.degrees(-(it.rot ?? 0)) });
       dx += p.w;
     }
   }

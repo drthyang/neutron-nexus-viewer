@@ -4,17 +4,19 @@
 // src/ui/journals.ts names each publisher's page and when it was read; same
 // author and licence). Pure functions: production-ui.js shows them.
 
+import { fontSerif, pdfFont, PDF_FONTS } from './fonts.js';
+
 /** Points in a millimetre. */
 const PT_PER_MM = 72 / 25.4;
 const MM_PER = { cm: 10, in: 25.4 };
 
 /**
- * Height of a capital over the font size, of the fonts the PDF embeds (Arimo and
- * Tinos, read from the font files; tests/journals.test.js checks them). The SVG's
- * own font (Helvetica, Times, ...) is measured in the browser; where a journal asks
- * for a height in mm, the smaller of the two counts, so the SVG and the PDF both keep to it.
+ * Height of a capital over the font size, of the font the PDF embeds for `font`
+ * (fonts.js). The SVG's own font (Helvetica, Avenir, ...) is measured in the browser;
+ * where a journal asks for a height in mm, the smaller of the two counts, so the SVG
+ * and the PDF both keep to it.
  */
-export const CAP_HEIGHT = { sans: 0.688, serif: 0.6548, page: 0.688 };
+export const capHeightOf = (font) => PDF_FONTS[pdfFont(font)].cap;
 
 /** Superscripts (the exponents of 10ⁿ) are not set smaller than this where the journal gives no size of its own, in pt. */
 export const SUP_MIN_PT = 5;
@@ -25,7 +27,8 @@ export const SUP_MIN_PT = 5;
  * - text: the size the template sets: { pt }, or { capMm } for capitals of that height
  * - rules, each only where the journal gives it: ptMin and ptMax (text, pt), capMinMm and
  *   capMaxMm (capitals, mm), supMin (the smallest character, so superscripts too, pt),
- *   lineMin and lineMax (pt; lineOver: thicker than it), dpiMin, heightMm, fonts
+ *   lineMin and lineMax (pt; lineOver: thicker than it), dpiMin, heightMm, widthMm, sansSerif
+ *   (a typeface without serifs), fonts (the only ones, by name)
  * - linePt: the line width the template sets where the default (0.5 pt) is outside its rule
  * - note: the rules in a few words
  */
@@ -46,7 +49,7 @@ export const JOURNALS = [
       { id: 'ncomms-1', label: 'Single column, 88 mm', width: 8.8, unit: 'cm' },
       { id: 'ncomms-2', label: 'Double column, 180 mm', width: 18, unit: 'cm' },
     ],
-    text: { pt: 7 }, rules: { ptMin: 5, ptMax: 7, supMin: 5, widthMm: 180, fonts: ['sans', 'page'] },
+    text: { pt: 7 }, rules: { ptMin: 5, ptMax: 7, supMin: 5, widthMm: 180, sansSerif: true },
     note: 'Text 5 to 7 pt, sans serif, the same size in every figure; at most 180 mm wide.',
   },
   {
@@ -102,7 +105,7 @@ export const JOURNALS = [
       { id: 'jpcm-1', label: 'Single column, 8.5 cm', width: 8.5, unit: 'cm' },
       { id: 'jpcm-2', label: 'Double column, 15 cm', width: 15, unit: 'cm' },
     ],
-    text: { pt: 8 }, rules: { ptMin: 8, ptMax: 12, fonts: ['sans', 'serif'] },
+    text: { pt: 8 }, rules: { ptMin: 8, ptMax: 12, fonts: ['Helvetica', 'Arial', 'Times New Roman', 'Times', 'Courier', 'Courier New', 'Symbol'] },
     note: 'Text 8 to 12 pt at the final size; Times, Helvetica, Courier or Symbol.',
   },
   {
@@ -117,7 +120,7 @@ export const JOURNALS = [
       { id: 'ammin-1', label: '1 column, 19 picas (3.17 in)', width: 3.17, unit: 'in' },
       { id: 'ammin-2', label: '2 columns, 39 picas (6.5 in)', width: 6.5, unit: 'in' },
     ],
-    text: { pt: 8 }, linePt: 0.6, rules: { ptMin: 8, supMin: 8, lineOver: 0.5, fonts: ['sans', 'page'] },
+    text: { pt: 8 }, linePt: 0.6, rules: { ptMin: 8, supMin: 8, lineOver: 0.5, sansSerif: true },
     note: 'The smallest character at least 8 pt, lines thicker than 0.5 pt, sans serif.',
   },
 ];
@@ -169,16 +172,19 @@ const n = (x) => String(Number(x.toFixed(2)));
 
 /**
  * What in a figure is outside its journal's rules, as sentences (none: it keeps to them).
- * `f`: { fontPt, supPt (its superscripts, null without any), cap (capitals over the font size),
- * lineWidthPt, dpi, widthMm, heightMm, font }.
+ * `f`: { fontPt (tick labels), labelPt (axis titles; as fontPt without it), supPt (its superscripts,
+ * null without any), cap (capitals over the font size), lineWidthPt, dpi, widthMm, heightMm, font }.
+ * The smaller text is held to the least sizes and the larger to the greatest. Arial and Times New
+ * Roman count as Helvetica and Times; a font not known here is not judged (fontUnjudged()).
  */
 export function journalProblems(journal, f) {
   const r = journal.rules, out = [], eps = 1e-6;
-  const capMm = (f.fontPt * f.cap) / PT_PER_MM;
-  if (r.ptMin != null && f.fontPt < r.ptMin - eps) out.push(`text ${n(f.fontPt)} pt (at least ${n(r.ptMin)} pt)`);
-  if (r.ptMax != null && f.fontPt > r.ptMax + eps) out.push(`text ${n(f.fontPt)} pt (at most ${n(r.ptMax)} pt)`);
-  if (r.capMinMm != null && capMm < r.capMinMm - eps) out.push(`capitals ${n(capMm)} mm high (at least ${n(r.capMinMm)} mm)`);
-  if (r.capMaxMm != null && capMm > r.capMaxMm + eps) out.push(`capitals ${n(capMm)} mm high (at most ${n(r.capMaxMm)} mm)`);
+  const small = Math.min(f.fontPt, f.labelPt ?? f.fontPt), large = Math.max(f.fontPt, f.labelPt ?? f.fontPt);
+  const capMm = (pt) => (pt * f.cap) / PT_PER_MM;
+  if (r.ptMin != null && small < r.ptMin - eps) out.push(`text ${n(small)} pt (at least ${n(r.ptMin)} pt)`);
+  if (r.ptMax != null && large > r.ptMax + eps) out.push(`text ${n(large)} pt (at most ${n(r.ptMax)} pt)`);
+  if (r.capMinMm != null && capMm(small) < r.capMinMm - eps) out.push(`capitals ${n(capMm(small))} mm high (at least ${n(r.capMinMm)} mm)`);
+  if (r.capMaxMm != null && capMm(large) > r.capMaxMm + eps) out.push(`capitals ${n(capMm(large))} mm high (at most ${n(r.capMaxMm)} mm)`);
   if (r.supMin != null && f.supPt != null && f.supPt < r.supMin - eps) out.push(`superscripts ${n(f.supPt)} pt (at least ${n(r.supMin)} pt)`);
   if (r.lineMin != null && f.lineWidthPt < r.lineMin - eps) out.push(`lines ${n(f.lineWidthPt)} pt (at least ${n(r.lineMin)} pt)`);
   if (r.lineMax != null && f.lineWidthPt > r.lineMax + eps) out.push(`lines ${n(f.lineWidthPt)} pt (at most ${n(r.lineMax)} pt)`);
@@ -187,6 +193,10 @@ export function journalProblems(journal, f) {
   // 0.05 mm: a height in the field is rounded to 0.1 mm.
   if (r.heightMm != null && f.heightMm > r.heightMm + 0.05) out.push(`${n(f.heightMm / 10)} cm tall (at most ${n(r.heightMm / 10)} cm)`);
   if (r.widthMm != null && f.widthMm > r.widthMm + 0.05) out.push(`${n(f.widthMm / 10)} cm wide (at most ${n(r.widthMm / 10)} cm)`);
-  if (r.fonts && !r.fonts.includes(f.font)) out.push(r.fonts.includes('serif') ? 'the font (Helvetica or Times)' : 'the font (sans serif)');
+  if (r.sansSerif && fontSerif(f.font) === true) out.push('the font (sans serif)');
+  if (r.fonts && !r.fonts.includes(f.font)) out.push('the font (Times, Helvetica, Courier or Symbol)');
   return out;
 }
+
+/** Does the journal ask for a typeface without serifs, with `font` not known here, so that it cannot be checked? */
+export const fontUnjudged = (journal, font) => !!journal.rules.sansSerif && fontSerif(font) === null;

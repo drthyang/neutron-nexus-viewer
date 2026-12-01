@@ -8,20 +8,21 @@ import * as PDFLib from 'pdf-lib';
 
 import { figureSVG, layoutFigure, PT_PER_MM, rasterize, rasterSize } from '../js/figure.js';
 import { figurePDF } from '../js/figure-pdf.js';
+import { paddedFont } from '../js/fonts.js';
 
 // The fonts the page loads from jsDelivr, from the same pinned packages.
 const require = createRequire(import.meta.url);
 const ttf = (pkg, file) => readFileSync(require.resolve(`@expo-google-fonts/${pkg}/${file}`));
 const FONT_FILES = {
-  sans: { regular: ttf('arimo', '400Regular/Arimo_400Regular.ttf'), bold: ttf('arimo', '700Bold/Arimo_700Bold.ttf') },
-  serif: { regular: ttf('tinos', '400Regular/Tinos_400Regular.ttf'), bold: ttf('tinos', '700Bold/Tinos_700Bold.ttf') },
+  arimo: { regular: ttf('arimo', '400Regular/Arimo_400Regular.ttf'), bold: ttf('arimo', '700Bold/Arimo_700Bold.ttf') },
+  tinos: { regular: ttf('tinos', '400Regular/Tinos_400Regular.ttf'), bold: ttf('tinos', '700Bold/Tinos_700Bold.ttf') },
 };
 const LUT = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
 const { PDFName, PDFDict, PDFArray, PDFRawStream, decodePDFRawStream, PDFDocument } = PDFLib;
 
 function spec(over = {}) {
   return {
-    widthMm: 89, heightMm: null, fontPt: 7, font: 'sans', lineWidthPt: 0.5, background: 'white', title: 'L = 0', colorbarPosition: 'right',
+    widthMm: 89, heightMm: null, fontPt: 7, font: 'Helvetica', lineWidthPt: 0.5, background: 'white', title: 'L = 0', colorbarPosition: 'right',
     colorbarLabel: '3D-ΔPDF (arb. units)',
     plot: { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] },
     xLabel: 'Q (Å⁻¹)', yLabel: 'K (r.l.u.)', grid: { show: true, name: 'HKL grid' }, splitLines: [], tags: [],
@@ -31,9 +32,9 @@ function spec(over = {}) {
 }
 const LAYER = { values: Float32Array.from({ length: 16 }, (_, i) => i * 8 - 40), rows: 4, cols: 4, x: [-4, 4], y: [-4, 4], clip: null, scale: { scale: 'asinh', min: -50, max: 120, soft: 3 }, lut: LUT };
 
-async function makePDF(over = {}, dpi = 300) {
+async function makePDF(over = {}, dpi = 300, files = FONT_FILES, kit = fontkit) {
   const L = layoutFigure(spec(over)), size = rasterSize(L, dpi);
-  const bytes = await figurePDF(L, { ...size, pixels: rasterize(L, [LAYER], size) }, { PDFLib, fontkit }, FONT_FILES);
+  const bytes = await figurePDF(L, { ...size, pixels: rasterize(L, [LAYER], size) }, { PDFLib, fontkit: kit }, files);
   return { L, size, bytes, doc: await PDFDocument.load(bytes) };
 }
 
@@ -79,7 +80,7 @@ test('PDF: the page is the figure\'s physical size, one page', async () => {
 });
 
 test('PDF: fonts embedded (FontFile2), Arimo for sans and Tinos for serif, every glyph used with its outline', async () => {
-  for (const [font, name] of [['sans', 'Arimo'], ['page', 'Arimo'], ['serif', 'Tinos']]) {
+  for (const [font, name] of [['Helvetica', 'Arimo'], ['Avenir', 'Arimo'], ['Some Font', 'Arimo'], ['Times New Roman', 'Tinos'], ['Palatino', 'Tinos']]) {
     const { doc } = await makePDF({ font });
     const fonts = doc.getPages()[0].node.Resources().lookup(PDFName.of('Font'), PDFDict);
     const embedded = new Map();
@@ -136,8 +137,8 @@ test('PDF: the slice is one RGB image of size × dpi, not interpolated; every li
   // Line widths set in the page: 0.5 (and the grid's dark halo at 1).
   const content = extractContent(doc), widths = [...content.matchAll(/([\d.]+) w\b/g)].map((m) => Number(m[1]));
   assert.ok(widths.length > 5);
-  // Fills set 0; every stroke is 0.5 pt (the HKL grid's dark halo 1 pt).
-  assert.deepEqual([...new Set(widths)].filter((w) => w > 0).sort(), [0.5, 1]);
+  // Fills set 0; every stroke is 0.5 pt (the HKL grid's dark halo 1 pt, the light edge of inward ticks 1.5 pt).
+  assert.deepEqual([...new Set(widths)].filter((w) => w > 0).sort(), [0.5, 1, 1.5]);
   assert.ok(bytes.length < 2e6);
 });
 
@@ -163,4 +164,54 @@ test('superscripts have the same size and rise in the PDF as in the SVG', async 
     const base = shown.filter((t) => t.size === 7 && t.x < e.x && Math.abs(e.y - t.y - 2.94) < 0.01);
     assert.ok(base.length >= 1, `the exponent at ${e.x}, ${e.y} stands 2.94 pt above its 10`);
   }
+});
+
+test('two text sizes: the titles at theirs, the numbers at theirs, in the PDF as in the SVG', async () => {
+  const { L, doc } = await makePDF({ fontPt: 9, labelPt: 10 });
+  const sizes = [...extractContent(doc).matchAll(/\/\S+ ([\d.]+) Tf/g)].map((m) => Number(m[1]));
+  // 10 pt: the two axis titles, the colorbar's label and the title.
+  assert.equal(sizes.filter((x) => x === 10).length, 4);
+  assert.ok(sizes.filter((x) => x === 9).length >= 12);
+  assert.deepEqual([...new Set(sizes)].sort((a, b) => a - b), [9, 10]);
+  assert.equal((figureSVG(L, null).match(/<text [^>]*font-size="10"/g) ?? []).length, 4);
+});
+
+test('only the weights used are embedded: without a title or letters, no bold', async () => {
+  const bases = (doc) => doc.context.enumerateIndirectObjects().map(([, o]) => (o instanceof PDFDict && o.get(PDFName.of('FontFile2')) ? o.get(PDFName.of('FontName')).asString() : null)).filter(Boolean);
+  assert.deepEqual(bases((await makePDF({ title: '' })).doc), ['/Arimo-Regular']);
+  assert.deepEqual(bases((await makePDF()).doc).sort(), ['/Arimo-Bold', '/Arimo-Regular']);
+});
+
+test('a character the font lacks is drawn in its kind\'s font, and the text still reads back', async () => {
+  // Tinos files stand for Open Sans, without the ⁻ it lacks; Arimo is where a sans serif font's missing ones come from.
+  const files = { openSans: FONT_FILES.tinos, arimo: FONT_FILES.arimo };
+  const kit = { create(bytes) {
+    const font = fontkit.create(bytes), has = font.hasGlyphForCodePoint.bind(font);
+    if (font.postscriptName.startsWith('Tinos')) font.hasGlyphForCodePoint = (cp) => cp !== 0x207b && has(cp);
+    return font;
+  } };
+  const { doc } = await makePDF({ font: 'Open Sans' }, 300, files, kit);
+  const fonts = doc.getPages()[0].node.Resources().lookup(PDFName.of('Font'), PDFDict);
+  const base = (key) => doc.context.lookup(fonts.get(PDFName.of(key.slice(1))), PDFDict).get(PDFName.of('BaseFont')).asString();
+  const runs = extractText(doc).map((r) => ({ text: r.text, base: base(r.font) })), at = runs.findIndex((r) => r.text === 'Q (Å');
+  assert.deepEqual(runs.slice(at, at + 3), [{ text: 'Q (Å', base: '/Tinos-Regular' }, { text: '⁻', base: '/Arimo-Regular' }, { text: '¹)', base: '/Tinos-Regular' }]);
+  assert.ok(runs.filter((r) => r.text !== '⁻').every((r) => r.base.startsWith('/Tinos')), 'the rest is in the font itself');
+});
+
+test('no ligatures: their glyphs would not read back as the letters (Gelasio\'s fi, ff, fl)', async () => {
+  const asked = [];
+  const create = async () => {
+    const doc = await PDFDocument.create(), embed = doc.embedFont.bind(doc);
+    doc.embedFont = (bytes, options) => { asked.push(options.features); return embed(bytes, options); };
+    return doc;
+  };
+  const L = layoutFigure(spec());
+  await figurePDF(L, null, { PDFLib: { ...PDFLib, PDFDocument: { create } }, fontkit }, FONT_FILES);
+  assert.equal(asked.length, 2);
+  for (const features of asked) assert.deepEqual([features.liga, features.clig, features.dlig], [false, false, false]);
+});
+
+test('font files are padded, so that a blank glyph at the end of one can be measured', () => {
+  const buffer = Uint8Array.from([1, 2, 3]).buffer;
+  for (const src of [buffer, new Uint8Array(buffer)]) assert.deepEqual([...paddedFont(src)], [1, 2, 3, ...Array(16).fill(0)]);
 });
