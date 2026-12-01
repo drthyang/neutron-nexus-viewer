@@ -135,7 +135,8 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
  * - widthMm; heightMm (null: from the plot's aspect, keeping the plane's metric)
  * - fontPt, supMinPt (the smallest a superscript is set), font ('sans' | 'serif' | 'page'),
  *   lineWidthPt, background ('white' | 'transparent')
- * - title ('' for none), colorbarLabel, colorbarPosition ('right' | 'top')
+ * - title ('' for none), colorbar (false: none drawn, and no room kept for one),
+ *   colorbarLabel, colorbarPosition ('right' | 'top')
  * - plot: { lx, ly, cos, equal, u: [u0, u1], v: [v0, v1] }: the plane's geometry
  *   (nexus.js planeGeometry) and the region shown, in axis units, exactly
  * - xLabel, yLabel: axis titles with units
@@ -167,7 +168,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
   const xTicks = niceTicks(u0, u1, 5, step), yTicks = niceTicks(v0, v1, 5, step);
   const yTickW = Math.max(0, ...yTicks.map((t) => measure(tickText(t), f)));
 
-  const bars = spec.bars, right = spec.colorbarPosition !== 'top';
+  const bars = spec.colorbar === false ? [] : spec.bars, right = spec.colorbarPosition !== 'top';
   const lettered = bars.some((b) => b.letter);
   const labelW = (k) => runsWidth(k.runs, f, measure, sup);
   const hExtent = (runs) => runsWidth(runs, f, measure, sup) + 0.6 * f;
@@ -182,6 +183,11 @@ export function layoutFigure(spec, measure = estimateWidth) {
   // A colorbar on top: per bar, the gap (0.8 em between bars), the bar, ticks and a line of labels; the label once, above.
   const blockH = barW + tick + pad + f;
   const marginsFor = (len) => {
+    if (!bars.length) {
+      // No colorbar: room only for the part of an x tick label past the plot's right edge (`len` is its width).
+      const over = Math.max(0, ...xTicks.map((t) => measure(tickText(t), f) / 2 - ((xmax - wx(t, v0)) * len) / (xmax - xmin)));
+      return { top: titleH + 0.8 * f, right: Math.max(pad, over) + 0.2 * f };
+    }
     if (right) {
       const r = bars.reduce((w, b) => w + gap + blockW(ticksFor(b, len)), 0) + 1.2 * pad + f + pad;
       return { top: titleH + (lettered ? 1.7 * f : 0.8 * f), right: r };
@@ -214,7 +220,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
     }
   };
   place();
-  m = marginsFor(right ? ah : aw);
+  m = marginsFor(bars.length && right ? ah : aw);
   place();
   if (!(aw > 10 && ah > 10)) throw new Error('The figure is too small for its lettering: choose a larger size or a smaller font.');
 
@@ -314,7 +320,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
       ...tl, ...letter,
     ] };
   };
-  if (right) {
+  if (bars.length && right) {
     let x = fx1;
     bars.forEach((bar, i) => {
       x += gap;
@@ -323,7 +329,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
       x += blockW(ticks);
     });
     cb.push(text([{ text: spec.colorbarLabel }], x + 1.2 * pad + 0.72 * f, (fy + fy1) / 2, { anchor: 'middle', rot: -90, cls: 'cbar-label' }));
-  } else {
+  } else if (bars.length) {
     // Along the top edge of the frame (which an oblique plane shifts sideways).
     const [tx0] = corners[3], [tx1] = corners[2], width = tx1 - tx0;
     let y = fy;
@@ -335,7 +341,7 @@ export function layoutFigure(spec, measure = estimateWidth) {
     });
     cb.push(text([{ text: spec.colorbarLabel }], (tx0 + tx1) / 2, y - 1.2 * pad - 0.28 * f, { anchor: 'middle', cls: 'cbar-label' }));
   }
-  items.push({ t: 'g', id: 'colorbar', data: { position: right ? 'right' : 'top' }, items: cb });
+  if (bars.length) items.push({ t: 'g', id: 'colorbar', data: { position: right ? 'right' : 'top' }, items: cb });
 
   if (spec.title) items.push({ t: 'g', id: 'title', items: [text([{ text: spec.title }], fx, 1.25 * f, { bold: true })] });
 

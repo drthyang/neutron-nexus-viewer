@@ -5,7 +5,7 @@
 // 7 pt text and 0.5 pt lines, and a raster of the plot area's size × 1200 dpi.
 // Then the PNG (1200 dpi, the page's size in pixels), the PDF (its page size in
 // pt and its embedded fonts; pdf-lib and the fonts come from jsDelivr) and the
-// colorbar on top. Then the journals: what choosing one sets (its width, text size,
+// colorbar on top and hidden. Then the journals: what choosing one sets (its width, text size,
 // lines and dpi), the rules it checks, shares of a column, and a label cut off on a
 // small panel. On a phone: the settings under the preview, nothing wider
 // than the screen, the iOS pixel limit, and the two example datasets compared,
@@ -108,6 +108,19 @@ try {
   await filesReady(page);
   const top = (await save(page, '#pr-svg', 'hk_H-10to10_colorbar_top.svg')).toString('utf8');
   check(top.includes('<g id="colorbar" data-position="top">') && JSON.stringify(ends(top)) === JSON.stringify(ends(svg)), 'colorbar on top, the same range');
+  // Hidden: no colorbar in the SVG, the plot larger, its settings away; shown again it is where it was, with its label.
+  const plotW = (s) => raster(s)?.w, cbarFields = () => page.evaluate(() => ['pr-cbar-pos', 'pr-cbar-label'].map((id) => getComputedStyle(document.getElementById(id)).display !== 'none' && document.getElementById(id).getClientRects().length > 0));
+  const label = await page.inputValue('#pr-cbar-label');
+  await page.click('label.switch:has(#pr-cbar-on)');
+  await filesReady(page);
+  const off = (await save(page, '#pr-svg', 'hk_H-10to10_colorbar_hidden.svg')).toString('utf8');
+  check(!/colorbar|cbar|cmap-/.test(off) && svgAttr(off, 'width') === '89mm' && plotW(off) > plotW(svg), `colorbar hidden: none in the SVG, plot ${(plotW(svg) / PT_PER_MM).toFixed(1)} → ${(plotW(off) / PT_PER_MM).toFixed(1)} mm wide on the same 89 mm page`);
+  check(JSON.stringify(await cbarFields()) === '[false,false]', 'colorbar hidden: no position or label to set');
+  await page.screenshot({ path: join(out, `desktop_colorbar_hidden_${engine}.png`) });
+  await page.click('label.switch:has(#pr-cbar-on)');
+  await filesReady(page);
+  const again = (await save(page, '#pr-svg', 'hk_H-10to10_colorbar_again.svg')).toString('utf8');
+  check(again === top && JSON.stringify(await cbarFields()) === '[true,true]' && (await page.inputValue('#pr-cbar-label')) === label, 'colorbar shown again: the same file as before, position and label kept');
   await page.click('#pr-cbar-pos button[data-value="right"]');
   await filesReady(page);
   await page.screenshot({ path: join(out, `desktop_production_${engine}.png`) });
