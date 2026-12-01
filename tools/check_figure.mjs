@@ -1,13 +1,15 @@
 // Browser check of the Production tab: opens the example, opens the HK slice in
 // the tab from its Figure button, sets the region to H, K −10 to 10, and for each
 // color scale (asinh, linear, log) checks the exported SVG: the region exactly as
-// typed, the colorbar ends at the view's vmin and vmax, the page width in mm,
-// 7 pt text and 0.5 pt lines, and a raster of the plot area's size × 1200 dpi.
+// typed, the colorbar ends at the view's vmin and vmax, the page width in mm, the
+// default style (9 pt tick labels, 10 pt titles, 0.5 pt lines, ticks in on the bottom,
+// top and left), and a raster of the plot area's size × 1200 dpi.
 // Then the PNG (1200 dpi, the page's size in pixels), the PDF (its page size in
 // pt and its embedded fonts; pdf-lib and the fonts come from jsDelivr) and the
 // colorbar on top and hidden. Then the journals: what choosing one sets (its width, text size,
 // lines and dpi), the rules it checks, shares of a column, and a label cut off on a
-// small panel. On a phone: the settings under the preview, nothing wider
+// small panel; the fonts (MOTIF's list, one typed, one not installed, each file's font);
+// the ticks' direction and edges, and the Default style button. On a phone: the settings under the preview, nothing wider
 // than the screen, the iOS pixel limit, and the two example datasets compared,
 // each with its own colorbar. It writes the exports and screenshots to OUT_DIR.
 //
@@ -66,8 +68,8 @@ try {
   check(await page.evaluate(() => document.querySelector('#pr-slice .on')?.dataset.value === 'hk' && getComputedStyle(document.getElementById('workspace')).display === 'none'),
     'the Figure button opens the Production tab on its slice (HK), the views hidden');
   await filesReady(page);
-  const defaults = await page.evaluate(() => ['pr-font', 'pr-line', 'pr-dpi', 'pr-publisher', 'pr-journal', 'pr-column', 'pr-part'].map((id) => document.getElementById(id).value));
-  check(JSON.stringify(defaults) === JSON.stringify(['7', '0.5', '1200', 'Springer Nature', 'nature', 'nature-1', '1']), `defaults ${defaults.join(', ')}: 7 pt, 0.5 pt, 1200 dpi, Nature single column`);
+  const defaults = await page.evaluate(() => ['pr-font', 'pr-label-pt', 'pr-line', 'pr-dpi', 'pr-publisher', 'pr-width', 'pr-family'].map((id) => document.getElementById(id).value));
+  check(JSON.stringify(defaults) === JSON.stringify(['9', '10', '0.5', '1200', 'none', '8.9', 'Helvetica']), `defaults ${defaults.join(', ')}: 9 and 10 pt, 0.5 pt, 1200 dpi, no journal, 8.9 cm, Helvetica`);
 
   await setRegion(page, [-10, 10], [-10, 10]);
   for (const scale of ['asinh', 'linear', 'log']) {
@@ -79,10 +81,12 @@ try {
     check(/<g id="plot" data-region-u="-10 10" data-region-v="-10 10">/.test(svg), `${scale}: the region is H −10 to 10, K −10 to 10, as typed`);
     check(JSON.stringify(ends(svg)) === JSON.stringify([vmin, vmax]), `${scale}: colorbar ends ${ends(svg)} = view vmin/vmax ${vmin}, ${vmax}`);
     check(svg.includes(`data-scale="${scale}"`) && svg.includes('<g id="colorbar" data-position="right">'), `${scale}: the colorbar is on the ${scale} scale, right of the plot`);
-    check(svgAttr(svg, 'width') === '89mm', `${scale}: SVG width ${svgAttr(svg, 'width')} (Nature single column)`);
-    check(/font-size="7"/.test(svg) && /<polygon class="frame" [^>]*stroke-width="0.5"/.test(svg), `${scale}: 7 pt text, 0.5 pt frame`);
+    check(svgAttr(svg, 'width') === '89mm', `${scale}: SVG width ${svgAttr(svg, 'width')}`);
+    check(svgAttr(svg, 'font-size') === '9' && (svg.match(/<text [^>]*font-size="10"/g) ?? []).length === 3 && /<polygon class="frame" [^>]*stroke-width="0.5"/.test(svg), `${scale}: 9 pt tick labels, the 3 titles 10 pt, 0.5 pt frame`);
     const r = raster(svg);
-    check(r && r.dpi === 1200 && r.pw === Math.round((r.w / 72) * 1200) && r.ph === Math.round((r.h / 72) * 1200),
+    // To the nearest pixel, within the rounding of the SVG's lengths (0.0005 pt).
+    const nearest = (px, pt) => Math.abs(px - (pt / 72) * 1200) <= 0.5 + (0.0005 / 72) * 1200 + 1e-6;
+    check(r && r.dpi === 1200 && nearest(r.pw, r.w) && nearest(r.ph, r.h),
       `${scale}: raster ${r?.pw} × ${r?.ph} px = plot area ${r && (r.w / PT_PER_MM).toFixed(1)} × ${r && (r.h / PT_PER_MM).toFixed(1)} mm × ${r?.dpi} dpi`);
   }
   await page.click('#scale button[data-value="asinh"]');
@@ -128,12 +132,19 @@ try {
   // ---- Journals: what choosing one sets, and the rules it checks ----
   const panel = () => page.evaluate(() => {
     const v = (id) => document.getElementById(id).value, note = (id) => (document.getElementById(id).hidden ? '' : document.getElementById(id).textContent);
-    return { width: Number(v('pr-width')), font: Number(v('pr-font')), line: Number(v('pr-line')), dpi: v('pr-dpi'), column: v('pr-column'), part: v('pr-part'), rules: note('pr-journal-note'), bad: note('pr-rule-note') };
+    return { width: Number(v('pr-width')), font: Number(v('pr-font')), titles: Number(v('pr-label-pt')), line: Number(v('pr-line')), dpi: v('pr-dpi'), column: v('pr-column'), part: v('pr-part'), rules: note('pr-journal-note'), bad: note('pr-rule-note') };
   });
   const choose = async (id, value) => { await page.selectOption(id, value); await page.waitForTimeout(250); return panel(); };
   const type = async (id, value) => { await page.fill(id, String(value)); await page.waitForTimeout(250); return panel(); };
   await page.selectOption('#pr-dpi', '300');
-  let p = await choose('#pr-publisher', 'American Physical Society');
+  let p = await choose('#pr-publisher', 'Springer Nature');
+  check(p.width === 8.9 && p.font === 7 && p.titles === 7 && p.line === 0.5 && p.column === 'nature-1' && p.part === '1' && !p.bad, `Nature: ${p.width} cm, all text ${p.font} and ${p.titles} pt, lines ${p.line} pt, nothing outside the rules`);
+  await page.click('#pr-style');
+  await page.waitForTimeout(250);
+  p = await panel();
+  check(p.font === 9 && p.titles === 10 && p.column === 'nature-1' && /text 10 pt \(at most 7 pt\)/.test(p.bad), `Default style keeps Nature, 9 and 10 pt, and what is over its limit is named: ${p.bad}`);
+  p = await choose('#pr-publisher', 'American Physical Society');
+  check(p.font === 8.5 && p.titles === 8.5, `Physical Review sets all the text: ${p.font} and ${p.titles} pt`);
   check(p.width === 8.6 && p.font === 8.5 && p.line === 0.5 && p.dpi === '600' && p.column === 'aps-1' && !p.bad, `Physical Review: ${p.width} cm, ${p.font} pt, ${p.line} pt lines, 300 dpi raised to ${p.dpi}, nothing outside the rules (${p.bad || 'none named'})`);
   check(/at least 2 mm/.test(p.rules), 'Physical Review: its rules are written under the choice');
   await filesReady(page);
@@ -146,9 +157,9 @@ try {
     return (c.measureText('H').actualBoundingBoxAscent / 100) * (25.4 / 72);
   }, aps);
   check(capMm >= 2 && capMm < 2.3, `Physical Review: capitals ${capMm.toFixed(2)} mm high in the SVG's font`);
-  p = await choose('#pr-family', 'serif');
+  p = await choose('#pr-family', 'Times New Roman');
   check(p.font === 9 && !p.bad, `Physical Review in Times: ${p.font} pt`);
-  p = await choose('#pr-family', 'sans');
+  p = await choose('#pr-family', 'Helvetica');
   check(p.font === 8.5, `back in Helvetica: ${p.font} pt`);
   p = await type('#pr-font', 7);
   check(/capitals 1\.7 mm high \(at least 2 mm\)/.test(p.bad), `7 pt is named: ${p.bad}`);
@@ -178,10 +189,67 @@ try {
   p = await type('#pr-cbar-label', 'I');
   check(!p.bad, 'with a short label it fits');
   await page.screenshot({ path: join(out, `desktop_journal_${engine}.png`) });
+  // The default style is inside the rules of Physical Review.
+  await choose('#pr-publisher', 'American Physical Society');
+  await choose('#pr-part', '1');
+  await page.click('#pr-style');
+  await page.waitForTimeout(250);
+  p = await panel();
+  check(p.font === 9 && p.titles === 10 && !p.bad, `Physical Review in the default style: ${p.font} and ${p.titles} pt, nothing outside the rules`);
+  p = await choose('#pr-publisher', 'Springer Nature');
   await type('#pr-cbar-label', 'Intensity (arb. units)');
   await choose('#pr-part', '1');
   p = await choose('#pr-publisher', 'none');
-  check(!p.rules && !p.bad && await page.evaluate(() => ['pr-journal', 'pr-column', 'pr-part'].every((id) => document.getElementById(id).closest('label').hidden)), 'None: no widths, no rules');
+  check(/No journal's rules/.test(p.rules) && p.font === 9 && p.titles === 10 && p.line === 0.5 && !p.bad && await page.evaluate(() => ['pr-journal', 'pr-column', 'pr-part'].every((id) => document.getElementById(id).closest('label').hidden)), 'None: no widths, no rules, the default style');
+
+  // ---- The fonts ----
+  const families = await page.evaluate(() => [...document.querySelectorAll('#pr-family optgroup')].map((g) => [g.label, [...g.children].map((o) => o.value)]));
+  check(families.map((g) => g[0]).join() === 'macOS,Google Fonts (free),IBM Plex (free),DejaVu (free)' && families.flatMap((g) => g[1]).length === 26, `fonts: ${families.map((g) => `${g[0]} ${g[1].length}`).join(', ')}`);
+  const fontNote = () => page.evaluate(() => document.getElementById('pr-font-note').textContent);
+  const inHelvetica = { name: 'Helvetica', ...await page.evaluate(() => ({ h: document.getElementById('pr-height').value })) };
+  for (const [font, pattern] of [['Open Sans', /The PDF embeds Open Sans\./], ['Georgia', /set in Gelasio, which has the same letter widths/], ['Futura', /set in Arimo instead: a page cannot embed Futura/]]) {
+    await choose('#pr-family', font);
+    await filesReady(page);
+    const text = (await save(page, '#pr-svg', `font_${font.replace(' ', '_')}.svg`)).toString('utf8');
+    check(svgAttr(text, 'font-family') === undefined && text.includes(`font-family='"${font}", `), `${font}: the SVG asks for it first`);
+    check(pattern.test(await fontNote()), `${font}: ${await fontNote()}`);
+  }
+  // A PDF in a free font is in that font, and the ⁻ that Open Sans lacks is there.
+  await choose('#pr-family', 'Open Sans');
+  await page.waitForFunction(() => document.getElementById('pr-pdf').textContent === 'Save PDF' && !document.getElementById('pr-pdf').disabled, null, { timeout: 120000 });
+  const openSans = (await save(page, '#pr-pdf', 'font_Open_Sans.pdf')).toString('latin1');
+  check(/\/BaseFont \/OpenSans-Regular/.test(openSans) && !/\/BaseFont \/Arimo/.test(openSans), 'Open Sans: the PDF embeds it, and nothing else when it has every character');
+  await type('#pr-cbar-label', 'Q (Å⁻¹)');
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => document.getElementById('pr-pdf').textContent === 'Save PDF' && !document.getElementById('pr-pdf').disabled, null, { timeout: 120000 });
+  check(/\/BaseFont \/Arimo-Regular/.test((await save(page, '#pr-pdf', 'font_Open_Sans_superscript_minus.pdf')).toString('latin1')), 'Open Sans: the ⁻ of Å⁻¹ comes from Arimo');
+  await type('#pr-cbar-label', 'Intensity (arb. units)');
+  // Another font by name; one that is not on this computer says so; nothing typed gets into the file but a name.
+  await choose('#pr-family', 'other');
+  await type('#pr-font-name', 'No Such Font 1" onload="x');
+  await filesReady(page);
+  const typed = (await save(page, '#pr-svg', 'font_typed.svg')).toString('utf8');
+  check(typed.includes(`font-family='"No Such Font 1 onloadx", Helvetica`) && /“No Such Font 1 onloadx” is not installed here/.test(await fontNote()), `typed: ${await fontNote()}`);
+  await type('#pr-font-name', 'courier new');
+  check(/a page cannot embed Courier New/.test(await fontNote()), 'a known font typed in lower case is that font');
+  p = await choose('#pr-family', 'Helvetica');
+  check(await page.evaluate(() => document.getElementById('pr-font-name').closest('label').hidden) && (await page.inputValue('#pr-height')) === inHelvetica.h, 'Helvetica again: the name field is away, the figure as tall as before');
+
+  // ---- Ticks ----
+  const tickPath = async (file) => { await filesReady(page); return (await save(page, '#pr-svg', file)).toString('utf8').match(/<path class="ticks" d="([^"]*)"/)?.[1].match(/M/g)?.length ?? 0; };
+  const three = await tickPath('ticks_in.svg');
+  await page.click('#pr-tick-sides button[data-value="right"]');
+  const four = await tickPath('ticks_in_right.svg');
+  for (const side of ['top', 'right']) await page.click(`#pr-tick-sides button[data-value="${side}"]`);
+  const two = await tickPath('ticks_in_two.svg');
+  check(three > two && four > three && four === 2 * two, `ticks on the bottom, top and left: ${three}; with the right too: ${four}; on the bottom and left: ${two}`);
+  await page.click('#pr-tick-dir button[data-value="out"]');
+  await filesReady(page);
+  const outward = (await save(page, '#pr-svg', 'ticks_out.svg')).toString('utf8');
+  check(!/tick-edges/.test(outward) && /<path class="ticks"/.test(outward), 'ticks out: no light edge under them');
+  check(await page.evaluate(() => !document.getElementById('pr-style').disabled), 'a style of its own can be reset');
+  await page.click('#pr-style');
+  check(await tickPath('ticks_default.svg') === three && await page.evaluate(() => document.getElementById('pr-style').disabled), 'Default style: the ticks as before, and the button is off');
   // Kept for the session, and a session from before the templates is read.
   p = await choose('#pr-publisher', 'IUCr');
   const reopened = async (stored) => {

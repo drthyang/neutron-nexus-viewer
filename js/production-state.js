@@ -1,6 +1,8 @@
 // What the Production tab keeps, apart from the page so it can be tested: the
-// numbers typed in its fields, and which dataset and slice a typed region or
-// title belongs to.
+// numbers typed in its fields, which dataset and slice a typed region or title
+// belongs to, and what a session kept by an earlier version says.
+
+import { fontName, isListed } from './fonts.js';
 
 /** The number typed in a field; NaN when it is empty (Number('') would be 0). */
 export const fieldNumber = (text) => (String(text).trim() === '' ? NaN : Number(text));
@@ -24,3 +26,20 @@ export const datasetId = (name, size, { valid, min, max }) => JSON.stringify([na
  */
 export const regionKey = ({ a }, slice) => JSON.stringify([a, slice]);
 export const titleKey = ({ shown }, slice) => JSON.stringify([shown, slice]);
+
+/** The fonts a session from before MOTIF's list kept ('page', the page's own font, is no longer offered). */
+const OLD_FONTS = { sans: 'Helvetica', serif: 'Times New Roman', page: 'Helvetica' };
+
+/**
+ * A session's stored settings as they are read now: an old font by its name, a font not in
+ * the list as a typed one, and one text size for all the text as the size of both.
+ */
+export function readSession(stored) {
+  const s = { ...stored };
+  if ('font' in s) {
+    s.font = OLD_FONTS[s.font] ?? fontName(s.font);
+    s.fontTyped = !!s.fontTyped || !isListed(s.font);
+  }
+  if ('fontPt' in s && !('labelPt' in s)) s.labelPt = s.fontPt;
+  return s;
+}

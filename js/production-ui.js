@@ -6,38 +6,31 @@
 // are made ahead of the click, and the PDF once it has been asked for, so Save
 // downloads at once, as iOS Safari needs. A journal chosen here sets its width and
 // text size and brings the lines and dpi inside its rules; what is then changed to
-// something outside them is named (journals.js). Settings are kept for the session.
+// something outside them is named (journals.js). Without one the figure has the
+// default style (STYLE). Settings are kept for the session.
 
 import {
-  DPI, FONT_PT, FONTS, figureSVG, HEIGHT_MM, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, WIDTH_MM, withPngDpi,
+  DPI, estimateWidth, FONT_PT, figureSVG, HEIGHT_MM, LABEL_PT, layoutFigure, LINE_PT, MM_PER_IN, pngSize, rasterize, rasterSize, TICKS, WIDTH_MM, withPngDpi,
 } from './figure.js';
+import { CDN, DEFAULT_FONT, FONT_GROUPS, fontCss, fontName, pdfFallback, pdfFont, PDF_FONTS, pdfMatch } from './fonts.js';
 import { figurePDF } from './figure-pdf.js';
 import {
-  CAP_HEIGHT, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
+  capHeightOf, fontUnjudged, journalById, journalLinePt, journalProblems, JOURNALS, journalsOf, journalTextPt, PARTS, partWidthMm, PUBLISHERS, sizeById, supMinPt,
 } from './journals.js';
-import { fieldNumber, fieldText, regionKey, titleKey } from './production-state.js';
+import { fieldNumber, fieldText, readSession, regionKey, titleKey } from './production-state.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'nxv-production';
 const CUSTOM = 'custom';
 /** No journal: no widths, text size or rules of one. */
 const NONE = 'none';
-/** pdf-lib and its fontkit (UMD builds: they set window.PDFLib and window.fontkit), and the fonts the PDF embeds, pinned with their hashes. Keep the versions in step with package.json. */
-const CDN = 'https://cdn.jsdelivr.net/npm';
+/** The font chooser's last entry: a font typed by name. */
+const OTHER = 'other';
+/** pdf-lib and its fontkit (UMD builds: they set window.PDFLib and window.fontkit), pinned with their hashes as the fonts the PDF embeds (fonts.js). Keep the versions in step with package.json. */
 const PDF_SCRIPTS = [
   { url: `${CDN}/pdf-lib@1.17.1/dist/pdf-lib.min.js`, sri: 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI', global: 'PDFLib' },
   { url: `${CDN}/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js`, sri: 'sha384-2p6U+1mmqF10USehFeRiyG2ESG9FwIqN+jxULn5w9jjQIihSn9Pt13dVCn/Hawjn', global: 'fontkit' },
 ];
-const PDF_FONTS = {
-  sans: {
-    regular: { url: `${CDN}/@expo-google-fonts/arimo@0.4.3/400Regular/Arimo_400Regular.ttf`, sri: 'sha384-cHgouPgjXHKEOSNRjpHh2tXcVMH4UGugArbYamYqlxUvaiBJES9libLcLU0vUgZd' },
-    bold: { url: `${CDN}/@expo-google-fonts/arimo@0.4.3/700Bold/Arimo_700Bold.ttf`, sri: 'sha384-9a/9rCESWKmmcbyjNR5cnpoBLSgs/ZvzKmsJlucmNCWOEA0gBCA9vNTDienWervG' },
-  },
-  serif: {
-    regular: { url: `${CDN}/@expo-google-fonts/tinos@0.4.2/400Regular/Tinos_400Regular.ttf`, sri: 'sha384-M7MBSeVSiFWnf9hkKBt2EinuFIAi6h6Xm7D6fmSz4vH1cT0fd8HPi4xHHK4vfZmu' },
-    bold: { url: `${CDN}/@expo-google-fonts/tinos@0.4.2/700Bold/Tinos_700Bold.ttf`, sri: 'sha384-GT5OOQCZ4cGqOEjlIy/BGexsb1bsRuxH9Y/WsDQBV/4PWZ+DKUN9rGWLcy/mGbH1' },
-  },
-};
 
 /** iOS and iPadOS draw no canvas above 16.7 million pixels; other browsers allow far more (Chrome 268 million). */
 const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
@@ -46,9 +39,14 @@ const MAX_PIXELS = IOS ? 16_000_000 : 120_000_000;
 const fmtLen = (x) => String(Number(x.toFixed(2)));
 const fmtMm = (x) => String(Number(x.toFixed(1)));
 
+/** The default style: the text sizes, lines and ticks of a figure for no journal, and of the Default style button. */
+const STYLE = { fontPt: FONT_PT.initial, labelPt: LABEL_PT.initial, lineWidthPt: LINE_PT.initial, lineTyped: false, ticks: TICKS };
+const SIDES = ['bottom', 'top', 'left', 'right'];
+
 const DEFAULTS = {
-  slice: null, journal: 'nature', column: 'nature-1', part: '1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
-  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, lineTyped: false, colorbarOn: true, colorbarPosition: 'right',
+  slice: null, journal: NONE, column: CUSTOM, part: '1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
+  // fontTyped: the font is one typed by name (Other…), not chosen from the list.
+  ...STYLE, font: DEFAULT_FONT, fontTyped: false, colorbarOn: true, colorbarPosition: 'right',
   dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
   // Typed by the user: { u: [lo, hi], v: [lo, hi] } per file and slice (regionKey), titles per
   // datasets shown and slice (titleKey), colorbar labels per quantity.
@@ -68,7 +66,7 @@ const DEFAULTS = {
  */
 export function setupProduction(hooks) {
   let state = { ...DEFAULTS };
-  try { state = { ...state, ...JSON.parse(sessionStorage.getItem(KEY)) }; } catch { /* storage unavailable */ }
+  try { state = { ...state, ...readSession(JSON.parse(sessionStorage.getItem(KEY))) }; } catch { /* storage unavailable */ }
   // A session from before the templates kept a column ('nature-1', or 'custom') as its journal.
   if (state.journal !== NONE && !journalById(state.journal)) {
     const known = sizeById(state.journal);
@@ -83,7 +81,8 @@ export function setupProduction(hooks) {
   // ---- controls ----
   const options = (list) => list.map(([value, label, disabled]) => `<option value="${value}"${disabled ? ' disabled' : ''}>${label}</option>`).join('');
   $('pr-publisher').innerHTML = options([[NONE, 'None'], ...PUBLISHERS.map((p) => [p, p])]);
-  $('pr-family').innerHTML = Object.entries(FONTS).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+  $('pr-family').innerHTML = FONT_GROUPS.map((g) => `<optgroup label="${g.label}">${options(g.fonts.map((f) => [f, f]))}</optgroup>`).join('')
+    + options([[OTHER, 'Other…']]);
   $('pr-dpi').innerHTML = [...DPI.choices.map((d) => `<option value="${d}">${d} dpi</option>`), `<option value="${CUSTOM}">Custom</option>`].join('');
   const seg = (el, value) => {
     el.dataset.value = value;
@@ -97,7 +96,7 @@ export function setupProduction(hooks) {
     const j = journalById(state.journal);
     $('pr-publisher').value = j ? j.publisher : NONE;
     for (const id of ['pr-journal', 'pr-column', 'pr-part']) $(id).closest('label').hidden = !j;
-    note('pr-journal-note', j ? j.note : '');
+    note('pr-journal-note', j ? j.note : `No journal's rules. The default style: tick labels ${STYLE.fontPt} pt, axis titles ${STYLE.labelPt} pt, lines ${STYLE.lineWidthPt} pt.`);
     if (!j) return;
     const list = journalsOf(j.publisher);
     $('pr-journal').innerHTML = options(list.map((x) => [x.id, x.name]));
@@ -116,10 +115,41 @@ export function setupProduction(hooks) {
 
   /** Capitals over the font size in the figure: the smaller of the SVG's font (as this browser sets it) and the PDF's. */
   function capHeight() {
-    ctx.font = `200px ${FONTS[state.font].css}`;
-    const measured = ctx.measureText('H').actualBoundingBoxAscent / 200;
-    return measured > 0.4 && measured < 1 ? Math.min(measured, CAP_HEIGHT[state.font]) : CAP_HEIGHT[state.font];
+    ctx.font = `200px ${fontCss(state.font)}`;
+    const measured = ctx.measureText('H').actualBoundingBoxAscent / 200, pdf = capHeightOf(state.font);
+    return measured > 0.4 && measured < 1 ? Math.min(measured, pdf) : pdf;
   }
+
+  /**
+   * Whether this browser finds a font of that name: text in it is measured against the same text in two
+   * generic fonts, which a missing font falls back to (as in MOTIF).
+   */
+  const found = new Map();
+  function fontFound(font) {
+    if (!found.has(font)) {
+      const width = (css) => { ctx.font = `72px ${css}`; return ctx.measureText('abcdefgHIJKLMNOP 0123456789 mmmwwwiii').width; };
+      found.set(font, ['monospace', 'serif'].some((generic) => Math.abs(width(`"${font}", ${generic}`) - width(generic)) > 0.01));
+    }
+    return found.get(font);
+  }
+
+  /** The font chooser (fonts this browser does not find are marked), the name typed, and what the files are set in. */
+  function showFont() {
+    for (const o of $('pr-family').options) if (o.value !== OTHER) o.textContent = fontFound(o.value) ? o.value : `${o.value} (not installed)`;
+    $('pr-family').value = state.fontTyped ? OTHER : state.font;
+    $('pr-font-name').closest('label').hidden = !state.fontTyped;
+    if (document.activeElement !== $('pr-font-name')) $('pr-font-name').value = state.font;
+    const here = fontFound(state.font), pdf = PDF_FONTS[pdfFont(state.font)].name, match = pdfMatch(state.font);
+    const parts = [];
+    if (!here) parts.push(`“${state.font}” is not installed here (Safari finds only the system's own fonts): the preview and the PNG show another font. The SVG keeps the name.`);
+    if (match === 'itself') parts.push(`The PDF embeds ${pdf}.`);
+    else if (match === 'same') parts.push(`The PDF is set in ${pdf}, which has the same letter widths: a page cannot embed ${state.font}.`);
+    else parts.push(`The PDF is set in ${pdf} instead: a page cannot embed ${state.font}. For the same font in every file, choose a free one.`);
+    note('pr-font-note', parts.join(' '), !here || match === 'other' ? 'warn' : '');
+  }
+
+  /** One size for all the text, as a journal sets it. */
+  const textPt = (pt) => ({ fontPt: pt, labelPt: pt });
 
   /** A journal's column chosen: its width (or a share of it) and text size; lines and dpi brought inside its rules. */
   function applyJournal(column, part) {
@@ -128,7 +158,7 @@ export function setupProduction(hooks) {
     const line = journalLinePt(j, state.lineTyped ? state.lineWidthPt : LINE_PT.initial);
     Object.assign(state, {
       journal: j.id, column, part, widthMm: partWidthMm(size, part),
-      fontPt: journalTextPt(j, capHeight()), lineWidthPt: line, dpi: Math.max(state.dpi, j.rules.dpiMin ?? 0),
+      ...textPt(journalTextPt(j, capHeight())), lineWidthPt: line, dpi: Math.max(state.dpi, j.rules.dpiMin ?? 0),
     });
     showState();
     changed();
@@ -137,8 +167,9 @@ export function setupProduction(hooks) {
   /** What is outside the chosen journal's rules, and texts that do not fit on the page. */
   function showProblems(dpi) {
     const j = journalById(state.journal), parts = [];
-    const bad = j ? journalProblems(j, { fontPt: layout.fontPt, supPt: layout.supPt, cap: capHeight(), lineWidthPt: layout.lineWidthPt, dpi, widthMm: layout.widthMm, heightMm: layout.heightMm, font: layout.font }) : [];
+    const bad = j ? journalProblems(j, { fontPt: layout.fontPt, labelPt: layout.labelPt, supPt: layout.supPt, cap: capHeight(), lineWidthPt: layout.lineWidthPt, dpi, widthMm: layout.widthMm, heightMm: layout.heightMm, font: layout.font }) : [];
     if (bad.length) parts.push(`Outside this journal's rules: ${bad.join('; ')}.`);
+    if (j && fontUnjudged(j, layout.font)) parts.push(`This journal asks for a sans serif font: check that “${layout.font}” is one.`);
     if (layout.cutOff.length) parts.push(`Cut off at the page's edge: ${layout.cutOff.map((t) => `“${t}”`).join(', ')}. Shorten it, or use a larger size or a smaller font.`);
     note('pr-rule-note', parts.join(' '), 'warn');
   }
@@ -155,8 +186,10 @@ export function setupProduction(hooks) {
     $('pr-height').disabled = state.autoHeight;
     if (!state.autoHeight) $('pr-height').value = fmtLen(toUnit(state.heightMm));
     $('pr-font').value = state.fontPt;
-    $('pr-family').value = state.font;
+    $('pr-label-pt').value = state.labelPt;
+    showFont();
     $('pr-line').value = state.lineWidthPt;
+    showTicks();
     $('pr-cbar-on').checked = state.colorbarOn;
     showColorbarFields();
     seg($('pr-cbar-pos'), state.colorbarPosition);
@@ -167,6 +200,20 @@ export function setupProduction(hooks) {
     $('pr-dpi-custom').value = state.dpi;
     $('pr-title-on').checked = state.titleOn;
     $('pr-title-text').hidden = !state.titleOn;
+  }
+
+  /** The ticks' direction and edges, and whether the style is the default one. */
+  function showTicks() {
+    seg($('pr-tick-dir'), state.ticks.direction);
+    for (const b of $('pr-tick-sides').querySelectorAll('button')) {
+      b.classList.toggle('on', state.ticks[b.dataset.value]);
+      b.setAttribute('aria-pressed', String(state.ticks[b.dataset.value]));
+    }
+    showStyle();
+  }
+  function showStyle() {
+    $('pr-style').disabled = ['fontPt', 'labelPt', 'lineWidthPt'].every((k) => state[k] === STYLE[k])
+      && ['direction', ...SIDES].every((k) => state.ticks[k] === STYLE.ticks[k]);
   }
 
   /** A hidden colorbar has no position or label to choose (both are kept for when it is shown again). */
@@ -226,12 +273,14 @@ export function setupProduction(hooks) {
     const widthMm = state.widthMm;
     if (!(widthMm >= WIDTH_MM.min && widthMm <= WIDTH_MM.max)) throw new Error(`Use a width from ${fmtLen(toUnit(WIDTH_MM.min))} to ${fmtLen(toUnit(WIDTH_MM.max))} ${state.unit}.`);
     if (!state.autoHeight && !(state.heightMm >= HEIGHT_MM.min && state.heightMm <= HEIGHT_MM.max)) throw new Error(`Use a height from ${fmtLen(toUnit(HEIGHT_MM.min))} to ${fmtLen(toUnit(HEIGHT_MM.max))} ${state.unit}.`);
-    if (!(state.fontPt >= FONT_PT.min && state.fontPt <= FONT_PT.max)) throw new Error(`Use a font size from ${FONT_PT.min} to ${FONT_PT.max} pt.`);
+    if (!(state.fontPt >= FONT_PT.min && state.fontPt <= FONT_PT.max)) throw new Error(`Use tick labels from ${FONT_PT.min} to ${FONT_PT.max} pt.`);
+    if (!(state.labelPt >= LABEL_PT.min && state.labelPt <= LABEL_PT.max)) throw new Error(`Use axis titles from ${LABEL_PT.min} to ${LABEL_PT.max} pt.`);
     if (!(state.lineWidthPt >= LINE_PT.min && state.lineWidthPt <= LINE_PT.max)) throw new Error(`Use a line width from ${LINE_PT.min} to ${LINE_PT.max} pt.`);
     if (!(state.dpi >= DPI.min && state.dpi <= DPI.max)) throw new Error(`Use a resolution from ${DPI.min} to ${DPI.max} dpi.`);
     return {
       region: r, widthMm, heightMm: state.autoHeight ? null : state.heightMm,
-      fontPt: state.fontPt, supMinPt: supMinPt(journalById(state.journal)), font: state.font, lineWidthPt: state.lineWidthPt, background: state.background,
+      fontPt: state.fontPt, labelPt: state.labelPt, supMinPt: supMinPt(journalById(state.journal)), font: state.font,
+      lineWidthPt: state.lineWidthPt, ticks: state.ticks, background: state.background,
       colorbar: state.colorbarOn, colorbarPosition: state.colorbarPosition,
       title: state.titleOn ? $('pr-title-text').value.trim() : '',
       colorbarLabel: $('pr-cbar-label').value.trim(),
@@ -239,11 +288,16 @@ export function setupProduction(hooks) {
     };
   }
 
-  /** Text widths as the browser sets the chosen font. */
+  /**
+   * Text widths as the browser sets the chosen font; where the PDF's font is another one (a stand-in of other
+   * widths, or a font not installed here), the wider of the two, so the PDF's text has its room too.
+   */
   const ctx = document.createElement('canvas').getContext('2d');
   const measure = (text, size) => {
-    ctx.font = `${size * 10}px ${FONTS[state.font].css}`;
-    return ctx.measureText(text).width / 10;
+    ctx.font = `${size * 10}px ${fontCss(state.font)}`;
+    const w = ctx.measureText(text).width / 10;
+    const match = pdfMatch(state.font);
+    return match === 'other' || !fontFound(state.font) ? Math.max(w, estimateWidth(text, size) * PDF_FONTS[pdfFont(state.font)].wide) : w;
   };
 
   /** The dpi used: the chosen one, lowered where this browser could not draw the page or the raster. */
@@ -313,7 +367,7 @@ export function setupProduction(hooks) {
     save();
     const dpi = effectiveDpi(layout), size = rasterSize(layout, dpi);
     showProblems(dpi);
-    $('pr-size').textContent = `${fmtMm(layout.widthMm)} × ${fmtMm(layout.heightMm)} mm · ${state.fontPt} pt · ${state.lineWidthPt} pt lines`;
+    $('pr-size').textContent = `${fmtMm(layout.widthMm)} × ${fmtMm(layout.heightMm)} mm · ${state.fontPt === state.labelPt ? state.fontPt : `${state.fontPt} and ${state.labelPt}`} pt · ${state.lineWidthPt} pt lines`;
     const plotMm = `${fmtMm(layout.frame.w / 72 * MM_PER_IN)} × ${fmtMm(layout.frame.h / 72 * MM_PER_IN)} mm`;
     note('pr-raster-note', `Slice raster: ${size.width} × ${size.height} px, the plot area (${plotMm}) at ${dpi} dpi, each pixel the bin under it (nearest neighbour, no smoothing).`);
     note('pr-dpi-note', dpi < state.dpi ? `This ${IOS ? 'device' : 'browser'} can draw at most ${(MAX_PIXELS / 1e6).toFixed(0)} million pixels: ${dpi} dpi instead of ${state.dpi}. The SVG and PDF stay vector.` : '', 'warn');
@@ -382,8 +436,8 @@ export function setupProduction(hooks) {
     return new Blob([withPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi)], { type: 'image/png' });
   }
 
-  /** pdf-lib, fontkit and the fonts, from jsDelivr with their hashes checked (once). */
-  function loadPdfLibs(family) {
+  /** pdf-lib, fontkit and the fonts `keys` (of PDF_FONTS), from jsDelivr with their hashes checked (once). */
+  function loadPdfLibs(keys) {
     const script = ({ url, sri, global }) => (window[global] ? Promise.resolve() : new Promise((resolve, reject) => {
       const s = document.createElement('script');
       s.src = url;
@@ -399,18 +453,23 @@ export function setupProduction(hooks) {
     });
     pdfLibs ??= { scripts: null, fonts: {} };
     pdfLibs.scripts ??= Promise.all(PDF_SCRIPTS.map(script)).catch((err) => { pdfLibs.scripts = null; throw err; });
-    pdfLibs.fonts[family] ??= Promise.all([font(PDF_FONTS[family].regular), font(PDF_FONTS[family].bold)])
-      .then(([regular, bold]) => ({ regular, bold }))
-      .catch((err) => { delete pdfLibs.fonts[family]; throw err; });
-    return Promise.all([pdfLibs.scripts, pdfLibs.fonts[family]]).then(([, fonts]) => ({ lib: { PDFLib: window.PDFLib, fontkit: window.fontkit }, fonts: { [family]: fonts } }));
+    const family = (key) => {
+      pdfLibs.fonts[key] ??= Promise.all([font(PDF_FONTS[key].regular), font(PDF_FONTS[key].bold)])
+        .then(([regular, bold]) => ({ regular, bold }))
+        .catch((err) => { delete pdfLibs.fonts[key]; throw err; });
+      return pdfLibs.fonts[key];
+    };
+    return Promise.all([pdfLibs.scripts, ...keys.map(family)])
+      .then(([, ...fonts]) => ({ lib: { PDFLib: window.PDFLib, fontkit: window.fontkit }, fonts: Object.fromEntries(keys.map((key, i) => [key, fonts[i]])) }));
   }
 
   async function preparePDF(mine, L, b, canvas, size) {
-    const family = FONTS[L.font].pdf;
+    // The font, and the one its missing characters come from.
+    const families = [...new Set([pdfFont(L.font), pdfFallback(L.font)])];
     showFiles('Preparing…');
     let tools;
     try {
-      tools = await loadPdfLibs(family);
+      tools = await loadPdfLibs(families);
     } catch {
       if (mine === job) {
         pdfWanted = false;
@@ -443,7 +502,9 @@ export function setupProduction(hooks) {
   $('pr-publisher').addEventListener('change', () => {
     const first = JOURNALS.find((j) => j.publisher === $('pr-publisher').value);
     if (first) { applyJournal(first.sizes[0].id, state.part); return; }
-    Object.assign(state, { journal: NONE, column: CUSTOM, part: '1' });
+    // No journal: the default style's text and lines (lines typed stay), the ticks as they are.
+    Object.assign(state, { journal: NONE, column: CUSTOM, part: '1', fontPt: STYLE.fontPt, labelPt: STYLE.labelPt });
+    if (!state.lineTyped) state.lineWidthPt = STYLE.lineWidthPt;
     showState();
     changed();
   });
@@ -468,16 +529,42 @@ export function setupProduction(hooks) {
     changed();
   });
   $('pr-height').addEventListener('input', () => { state.heightMm = fromUnit(Number($('pr-height').value)); changed(); });
-  $('pr-font').addEventListener('input', () => { state.fontPt = Number($('pr-font').value); changed(); });
-  $('pr-family').addEventListener('change', () => {
-    // A journal's height in mm is another size in another font: a text size that was the journal's stays the journal's.
-    const j = journalById(state.journal), was = j && state.fontPt === journalTextPt(j, capHeight());
-    state.font = $('pr-family').value;
-    if (was) state.fontPt = journalTextPt(j, capHeight());
+  $('pr-font').addEventListener('input', () => { state.fontPt = Number($('pr-font').value); showStyle(); changed(); });
+  $('pr-label-pt').addEventListener('input', () => { state.labelPt = Number($('pr-label-pt').value); showStyle(); changed(); });
+  /** Another font. A journal's height in mm is another size in another font: text sizes that were the journal's stay the journal's. */
+  function setFont(font) {
+    const j = journalById(state.journal), own = j && journalTextPt(j, capHeight());
+    const was = j && state.fontPt === own && state.labelPt === own;
+    state.font = font;
+    if (was) Object.assign(state, textPt(journalTextPt(j, capHeight())));
     showState();
     changed();
+  }
+  $('pr-family').addEventListener('change', () => {
+    const v = $('pr-family').value;
+    state.fontTyped = v === OTHER;
+    // Other…: the name is typed next, starting from the font there was.
+    setFont(v === OTHER ? state.font : v);
+    if (v === OTHER) { $('pr-font-name').focus(); $('pr-font-name').select(); }
   });
-  $('pr-line').addEventListener('input', () => { state.lineWidthPt = Number($('pr-line').value); state.lineTyped = true; changed(); });
+  $('pr-font-name').addEventListener('input', () => setFont(fontName($('pr-font-name').value)));
+  $('pr-font-name').addEventListener('blur', () => { $('pr-font-name').value = state.font; });
+  $('pr-line').addEventListener('input', () => { state.lineWidthPt = Number($('pr-line').value); state.lineTyped = true; showStyle(); changed(); });
+  $('pr-tick-dir').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b) return;
+    state.ticks = { ...state.ticks, direction: b.dataset.value };
+    showTicks();
+    changed();
+  });
+  $('pr-tick-sides').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b) return;
+    state.ticks = { ...state.ticks, [b.dataset.value]: !state.ticks[b.dataset.value] };
+    showTicks();
+    changed();
+  });
+  $('pr-style').addEventListener('click', () => { Object.assign(state, STYLE); showState(); changed(); });
   $('pr-dpi').addEventListener('change', () => {
     const v = $('pr-dpi').value;
     if (v !== CUSTOM) state.dpi = Number(v);

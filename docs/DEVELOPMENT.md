@@ -52,8 +52,9 @@ CI runs the same tests on every push (`.github/workflows/test.yml`).
 | `js/journals.js` | What journals ask of a figure, as MOTIF has it (its `src/ui/journals.ts` names the sources): column widths and shares, the text size (from the font's capitals where a journal gives a height), the superscripts' smallest size, and what in a figure is outside the rules (pure functions) |
 | `js/figure.js` | The figure for publication: the layout of a region on a page in mm as a display list in pt (axes, ticks, text, the HKL grid, the colorbar right, on top or hidden, with its ticks under each scale and its colours entry for entry with the image), the slice's raster at a dpi (nearest neighbour from the bins), the SVG, and the PNG's dpi (pure functions) |
 | `js/figure-pdf.js` | The same display list as a PDF with pdf-lib: the page in pt, the fonts embedded, the slice an image not to be interpolated |
+| `js/fonts.js` | The figure's fonts: MOTIF's list, the CSS list each is written as, and the font the PDF embeds for it (its files' URLs and hashes, its capitals' height and its width) |
 | `js/production-ui.js` | The *Production* tab: the preview, the settings (kept for the session), the SVG and PNG made ahead of the click, and the PDF with its tools and fonts loaded from jsDelivr on the first *Prepare PDF* |
-| `js/production-state.js` | What the *Production* tab keeps: the numbers typed in its fields (an empty one is none), and the dataset and slice a typed region or title belongs to |
+| `js/production-state.js` | What the *Production* tab keeps: the numbers typed in its fields (an empty one is none), the dataset and slice a typed region or title belongs to, and how a session kept by an earlier version is read |
 | `js/view3d.js` | three.js scene, loaded when the 3-D view opens |
 | `js/colormaps.js` | Colormap lookup tables (generated) |
 | `agent/` | The agent tools and the MCP server (Node only, not loaded by the page): `index.js` is the registry, `workspace.js` holds the open volumes, `tools/` the tools, `png.js` draws slices for a model, `server.js` and `main.js` serve them on stdio. See [AGENT.md](AGENT.md) |
@@ -75,18 +76,24 @@ python3 -m http.server 8000 &
 node tools/make_screenshot.mjs http://localhost:8000/?demo docs/screenshot.png
 ```
 
-`tools/check_figure.mjs` checks the Production tab in a browser: it opens the example, opens the HK slice from its Figure button, sets the region to H, K −10 to 10, and under each color scale checks the exported SVG (the region as typed, the colorbar's ends against the view's vmin and vmax, the width in mm, 7 pt text and 0.5 pt lines, the raster's pixels against the plot area × 1200 dpi), then the PNG's 1200 dpi, the PDF's page size and embedded fonts (fetched from jsDelivr), the colorbar on top and hidden, what choosing a journal sets and which values it names as outside its rules, and on a phone-sized page the settings under the preview and the compared datasets with own ranges. It needs Playwright, which is not a dependency here (`npm i --no-save playwright && npx playwright install`, or `PLAYWRIGHT` pointing at an installed `playwright-core`):
+`tools/check_figure.mjs` checks the Production tab in a browser: it opens the example, opens the HK slice from its Figure button, sets the region to H, K −10 to 10, and under each color scale checks the exported SVG (the region as typed, the colorbar's ends against the view's vmin and vmax, the width in mm, 9 and 10 pt text and 0.5 pt lines, the raster's pixels against the plot area × 1200 dpi), then the PNG's 1200 dpi, the PDF's page size and embedded fonts (fetched from jsDelivr), the colorbar on top and hidden, what choosing a journal sets and which values it names as outside its rules, the fonts (those offered, one typed, the PDF in a free font with a character it lacks), the ticks and *Default style*, and on a phone-sized page the settings under the preview and the compared datasets with own ranges. It needs Playwright, which is not a dependency here (`npm i --no-save playwright && npx playwright install`, or `PLAYWRIGHT` pointing at an installed `playwright-core`):
 
 ```bash
 python3 -m http.server 8000 &
 node tools/check_figure.mjs http://localhost:8000/ figure-check webkit   # or chromium, firefox
 ```
 
+`tools/check_fonts.mjs` checks the PDF's fonts in `js/fonts.js` against the files on jsDelivr, which it reads into memory: their hashes, that they may be embedded, the height of a capital, the width of their text, and that every character a figure is likely to hold is in the font or in the one its missing characters come from. Run it after changing that table:
+
+```bash
+node tools/check_fonts.mjs
+```
+
 ## Dependencies
 
 - [h5wasm](https://github.com/usnistgov/h5wasm) (NIST) reads HDF5 in the worker. It is loaded from jsDelivr at the version pinned in `js/worker.js`, which must match `package.json`, where the tests use it.
 - [three.js](https://threejs.org) renders the 3-D view. It is loaded from jsDelivr through the import map in `index.html`.
-- [pdf-lib](https://pdf-lib.js.org) 1.17.1 and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) 1.1.1 (MIT) write the Production tab's PDF, with the fonts [Arimo](https://github.com/googlefonts/arimo) and [Tinos](https://github.com/googlefonts/tinos) (Regular and Bold, from `@expo-google-fonts/arimo` 0.4.3 and `@expo-google-fonts/tinos` 0.4.2) embedded in it. Arimo is © 2020 The Arimo Project Authors and Tinos © The Tinos Project Authors, both under the [SIL Open Font License 1.1](https://openfontlicense.org), which allows embedding them in documents. They are loaded from jsDelivr only on the first *Prepare PDF*, with their SRI hashes checked (`js/production-ui.js`); the versions must match `package.json`, where the tests use them. pdf-lib 1.17.1's font subsets of these fonts are malformed (the text renders blank), so the fonts are embedded whole.
+- [pdf-lib](https://pdf-lib.js.org) 1.17.1 and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) 1.1.1 (MIT) write the Production tab's PDF, with the figure's fonts embedded in it: from `@expo-google-fonts`, [Arimo](https://github.com/googlefonts/arimo) 0.4.3, [Tinos](https://github.com/googlefonts/tinos) 0.4.2, Gelasio, Open Sans, Roboto, Lato, Source Sans 3, Noto Sans, Inter, Montserrat and IBM Plex (Regular and Bold of each), all under the [SIL Open Font License 1.1](https://openfontlicense.org), and from `dejavu-fonts-ttf` 2.37.3 [DejaVu](https://dejavu-fonts.github.io) Sans, Sans Condensed and Sans Mono, under the [Bitstream Vera licence](https://dejavu-fonts.github.io/License.html). Both allow embedding them in documents. Only the fonts a figure needs are loaded, from jsDelivr, once *Prepare PDF* has been pressed, with their SRI hashes checked (`js/fonts.js`, `js/production-ui.js`). The versions of pdf-lib, fontkit, Arimo and Tinos must match `package.json`, where the tests use them. The font files are given to fontkit with a few zeros after their end, because it reads past the end of IBM Plex Mono's. pdf-lib 1.17.1's font subsets of these fonts are malformed (the text renders blank), so the fonts are embedded whole.
 
 No other runtime dependencies for the page. The agent tools (`agent/`, Node only) also use h5wasm from `package.json` and the [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [zod](https://zod.dev) from npm. The file never leaves the browser; only these libraries (and the PDF fonts) are fetched from the CDN.
 
