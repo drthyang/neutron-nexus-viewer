@@ -1,7 +1,7 @@
 // The Production tab: a slice as a figure for publication, with a live preview
 // at its paper size beside its settings (figure.js lays it out). The region is
 // given per axis in the axis's units; the page in cm or in; text in pt; the
-// colorbar right of or above the plot; the slice a raster at the chosen dpi,
+// colorbar right of or above the plot, or hidden; the slice a raster at the chosen dpi,
 // nearest neighbour from the bins, and everything else vector. The SVG and PNG
 // are made ahead of the click, and the PDF once it has been asked for, so Save
 // downloads at once, as iOS Safari needs. A journal chosen here sets its width and
@@ -48,7 +48,7 @@ const fmtMm = (x) => String(Number(x.toFixed(1)));
 
 const DEFAULTS = {
   slice: null, journal: 'nature', column: 'nature-1', part: '1', widthMm: 89, unit: 'cm', autoHeight: true, heightMm: 70,
-  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, lineTyped: false, colorbarPosition: 'right',
+  fontPt: FONT_PT.initial, font: 'sans', lineWidthPt: LINE_PT.initial, lineTyped: false, colorbarOn: true, colorbarPosition: 'right',
   dpi: DPI.initial, background: 'white', grid: null, titleOn: false,
   // Typed by the user: { u: [lo, hi], v: [lo, hi] } per file and slice (regionKey), titles per
   // datasets shown and slice (titleKey), colorbar labels per quantity.
@@ -157,6 +157,8 @@ export function setupProduction(hooks) {
     $('pr-font').value = state.fontPt;
     $('pr-family').value = state.font;
     $('pr-line').value = state.lineWidthPt;
+    $('pr-cbar-on').checked = state.colorbarOn;
+    showColorbarFields();
     seg($('pr-cbar-pos'), state.colorbarPosition);
     seg($('pr-bg'), state.background);
     const preset = DPI.choices.includes(state.dpi);
@@ -165,6 +167,11 @@ export function setupProduction(hooks) {
     $('pr-dpi-custom').value = state.dpi;
     $('pr-title-on').checked = state.titleOn;
     $('pr-title-text').hidden = !state.titleOn;
+  }
+
+  /** A hidden colorbar has no position or label to choose (both are kept for when it is shown again). */
+  function showColorbarFields() {
+    $('pr-cbar-pos').hidden = $('pr-cbar-label').closest('label').hidden = !state.colorbarOn;
   }
 
   function showSlices() {
@@ -225,7 +232,7 @@ export function setupProduction(hooks) {
     return {
       region: r, widthMm, heightMm: state.autoHeight ? null : state.heightMm,
       fontPt: state.fontPt, supMinPt: supMinPt(journalById(state.journal)), font: state.font, lineWidthPt: state.lineWidthPt, background: state.background,
-      colorbarPosition: state.colorbarPosition,
+      colorbar: state.colorbarOn, colorbarPosition: state.colorbarPosition,
       title: state.titleOn ? $('pr-title-text').value.trim() : '',
       colorbarLabel: $('pr-cbar-label').value.trim(),
       grid: { show: state.grid ?? base.grid.show, name: base.grid.label },
@@ -491,6 +498,7 @@ export function setupProduction(hooks) {
   $('pr-grid').addEventListener('change', () => { state.grid = $('pr-grid').checked; changed(); });
   $('pr-title-on').addEventListener('change', () => { state.titleOn = $('pr-title-on').checked; $('pr-title-text').hidden = !state.titleOn; changed(); });
   $('pr-title-text').addEventListener('input', () => { if (fields.title) state.titles[fields.title] = $('pr-title-text').value; changed(); });
+  $('pr-cbar-on').addEventListener('change', () => { state.colorbarOn = $('pr-cbar-on').checked; showColorbarFields(); changed(); });
   $('pr-cbar-label').addEventListener('input', () => { if (base) state.labels[base.defaultLabel] = $('pr-cbar-label').value; changed(); });
   for (const id of ['pr-u0', 'pr-u1', 'pr-v0', 'pr-v1']) {
     $(id).addEventListener('input', () => {

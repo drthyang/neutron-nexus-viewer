@@ -286,6 +286,40 @@ test('colorbar on top: a 1.5 mm gap above the plot, along its top edge, vmin on 
   }
 });
 
+test('colorbar hidden: nothing of it is drawn, and the plot takes its room on either side', () => {
+  const plots = [
+    { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] }, spec().plot, { ...spec().plot, cos: -0.5 },
+    // The last tick (0.75) short of the edge, and a region far wider than tall.
+    { lx: 1, ly: 1, cos: 0, equal: false, u: [-0.76, 0.76], v: [-3, 3] }, { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-3, 3] },
+  ];
+  const log = { scale: 'log', min: 0.1, max: 1e6, soft: 1 }, bars = ['A', 'B'].map((letter) => ({ scale: log, lut: LUT, letter }));
+  for (const plot of plots) for (const widthMm of [40, 89, 120]) for (const colorbarPosition of ['right', 'top']) {
+    const where = `${plot.u} cos ${plot.cos}, ${widthMm} mm, ${colorbarPosition}`, s = spec({ plot, widthMm, colorbarPosition, bars });
+    const off = layoutFigure({ ...s, colorbar: false });
+    assert.equal(find(off.items, (it) => it.id === 'colorbar' || it.t === 'bands' || /cbar|colorbar/.test(it.cls ?? '')), null, where);
+    assert.doesNotMatch(figureSVG(off, RASTER), /colorbar|cbar|cmap-/, where);
+    // Its superscripts are gone with it, and no text is cut off at the edge it stood on.
+    assert.equal(off.supPt, null, where);
+    assert.deepEqual(off.cutOff, [], where);
+    // Nothing of its position is left in the layout.
+    assert.deepEqual(off.frame, layoutFigure({ ...s, colorbar: false, colorbarPosition: 'right' }).frame, where);
+    const W = off.widthPt, right = W - (off.frame.x + off.frame.w);
+    assert.ok(right < 12, `${where}: ${right} pt right of the plot`);
+    let on;
+    try { on = layoutFigure(s); } catch (err) { assert.match(err.message, /too small for its lettering/); continue; }
+    if (colorbarPosition === 'right') assert.ok(off.frame.w > on.frame.w, `${where}: wider`);
+    else assert.ok(off.heightPt < on.heightPt, `${where}: less tall`);
+  }
+  // Shown unless it is turned off, and turned on it is as without the option.
+  assert.deepEqual(layoutFigure(spec({ colorbar: true })), layoutFigure(spec()));
+});
+
+test('colorbar hidden at a fixed height: the page stays, the plot is centred on it, never stretched', () => {
+  const plot = { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] };
+  const L = layoutFigure(spec({ plot, heightMm: 120, colorbar: false }));
+  close(L.heightMm, 120, 1e-9, 'height'); close(L.frame.w, L.frame.h, 1e-9, 'square');
+});
+
 test('colorbar ticks are placed by the norm on both sides, and the bands follow the LUT', () => {
   for (const scale of [{ scale: 'linear', min: 0, max: 50, soft: 1 }, { scale: 'log', min: 0.1, max: 1000, soft: 1 }, { scale: 'asinh', min: -20, max: 200, soft: 2 }]) {
     for (const colorbarPosition of ['right', 'top']) {
