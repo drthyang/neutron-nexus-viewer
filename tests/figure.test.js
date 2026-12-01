@@ -3,23 +3,22 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import {
-  colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, figureSVG, FONT_PT, JOURNALS, layoutFigure, LINE_PT, numberRuns, numberText,
+  clearTicks, colorbarBands, colorbarTicks, COLORBAR_GAP_MM, DPI, estimateWidth, figureSVG, FONT_PT, layoutFigure, LINE_PT, numberRuns, numberText,
   pngSize, PT_PER_MM, quantityLabel, rasterize, rasterSize, toUV, withPngDpi,
 } from '../js/figure.js';
+import { JOURNALS, partWidthMm, PARTS } from '../js/journals.js';
 import { scaler } from '../js/scale.js';
 
 const LUT = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
 const labelled = (ticks) => ticks.filter((k) => k.runs);
 const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 
-test('defaults: 0.5 pt lines, 7 pt text, 1200 dpi; journal widths as MOTIF offers them', () => {
+test('defaults: 0.5 pt lines, 7 pt text, 1200 dpi', () => {
   assert.equal(LINE_PT.initial, 0.5);
   assert.equal(FONT_PT.initial, 7);
   assert.equal(DPI.initial, 1200);
   assert.deepEqual([FONT_PT.min, FONT_PT.max, LINE_PT.min, LINE_PT.max], [4, 12, 0.25, 2]);
   assert.deepEqual(DPI.choices, [300, 600, 1200, 2400]);
-  const mm = Object.fromEntries(JOURNALS.map((j) => [j.id, j.mm]));
-  assert.deepEqual(mm, { 'nature-1': 89, 'nature-2': 183, 'science-1': 57, 'science-2': 121, 'science-3': 184, 'aps-1': 86, 'aps-2': 178 });
 });
 
 test('numbers: plain in the middle, m × 10ⁿ at the extremes, a true minus sign', () => {
@@ -146,13 +145,13 @@ test('region: the frame corners are exactly the fields (H −10 to 10), and the 
 });
 
 test('page size: the SVG is the chosen width in mm, the height from the aspect or as given', () => {
-  for (const j of JOURNALS) {
-    const L = layoutFigure(spec({ widthMm: j.mm })), svg = figureSVG(L, RASTER);
-    assert.equal(attr(svg, 'svg', 'width'), `${j.mm}mm`);
+  for (const mm of JOURNALS.flatMap((j) => j.sizes.map((s) => partWidthMm(s, '1')))) {
+    const L = layoutFigure(spec({ widthMm: mm })), svg = figureSVG(L, RASTER);
+    assert.equal(attr(svg, 'svg', 'width'), `${Number(mm.toFixed(3))}mm`);
     assert.equal(attr(svg, 'svg', 'height'), `${Number(L.heightMm.toFixed(3))}mm`);
     const [, , w, h] = attr(svg, 'svg', 'viewBox').split(' ').map(Number);
-    close(w, j.mm * PT_PER_MM, 1e-3, 'viewBox width');
-    close(h / w, L.heightMm / j.mm, 1e-4, 'aspect');
+    close(w, mm * PT_PER_MM, 1e-3, 'viewBox width');
+    close(h / w, L.heightMm / mm, 1e-4, 'aspect');
   }
   const fixed = layoutFigure(spec({ widthMm: 120, heightMm: 60 }));
   close(fixed.heightMm, 60, 1e-9, 'fixed height');
@@ -311,7 +310,7 @@ test('own colour ranges: one colorbar per dataset, each with its letter', () => 
     assert.match(svg, /class="cbar-letter"[^>]*>B</);
   }
   const big = figureSVG(layoutFigure(spec({ bars: [{ scale: { scale: 'log', min: 1, max: 1e6, soft: 1 }, lut: LUT }] })), RASTER);
-  assert.match(big, /data-value="1000000">10<tspan dy="-0.42em" font-size="70%">6<\/tspan>/);
+  assert.match(big, /data-value="1000000">10<tspan dy="-2.94" font-size="4.9">6<\/tspan>/);
 });
 
 test('a narrow column with large lettering still fits; too small is an error', () => {
@@ -357,4 +356,61 @@ test('PNG size: 1200 dpi by default, lowered only where a phone could not draw i
   const big = pngSize(183, 160);
   assert.equal(pngSize(183, 160, 1200, 1e9).dpi, 1200);
   assert.ok(big.dpi < 600 && big.width * big.height <= 16e6);
+});
+
+test('tick labels: all of them where they fit, else every 2nd, 4th, 5th … counted from 0', () => {
+  const ticks = [-10, -5, 0, 5, 10], labelsAt = (w, size) => [...clearTicks(ticks, (t) => (w * (t + 10)) / 20, () => size)];
+  assert.deepEqual(labelsAt(100, 12), ticks);
+  assert.deepEqual(labelsAt(40, 12), [-10, 0, 10]);
+  assert.deepEqual(labelsAt(20, 12), [0]);
+  // Ticks that do not include 0: never none.
+  assert.equal(clearTicks([3, 4], () => 0, () => 50).size, 1);
+  assert.equal(clearTicks([], () => 0, () => 1).size, 0);
+});
+
+test('small panels: no label overlaps another, every text is on the page or named as cut off', () => {
+  const square = { lx: 1, ly: 1, cos: 0, equal: true, u: [-10, 10], v: [-10, 10] };
+  for (const j of JOURNALS) for (const size of j.sizes) for (const part of PARTS) {
+    const widthMm = partWidthMm(size, part.id);
+    for (const plot of [spec().plot, square]) for (const colorbarPosition of ['right', 'top']) {
+      let L;
+      try { L = layoutFigure(spec({ widthMm, plot, colorbarPosition })); } catch (err) { assert.match(err.message, /too small for its lettering/); continue; }
+      const where = `${size.id} ${part.id} ${colorbarPosition}`, labels = find(L.items, (it) => it.cls === 'tick-labels').items;
+      const x = labels.filter((it) => it.anchor === 'middle').map((it) => [it.x, estimateWidth(it.runs[0].text, 7)]);
+      for (let i = 1; i < x.length; i++) assert.ok(x[i][0] - x[i - 1][0] >= (x[i][1] + x[i - 1][1]) / 2, `${where}: x labels`);
+      const y = labels.filter((it) => it.anchor === 'end').map((it) => it.y);
+      for (let i = 1; i < y.length; i++) assert.ok(Math.abs(y[i] - y[i - 1]) >= 7, `${where}: y labels`);
+      const label = find(L.items, (it) => it.cls === 'cbar-label'), w = estimateWidth(label.runs[0].text, 7);
+      const [lo, hi, max] = label.rot ? [label.y - w / 2, label.y + w / 2, L.heightPt] : [label.x - w / 2, label.x + w / 2, L.widthPt];
+      assert.equal(L.cutOff.includes('Intensity (arb. units)'), lo < -0.5 || hi > max + 0.5, `${where}: colorbar label`);
+      if (w <= max) assert.ok(lo >= -1e-9 && hi <= max + 1e-9, `${where}: a label that fits is moved onto the page`);
+      // The y title, slanted with the plane's edge: on the page or named, by its corners worked out here.
+      const y0 = find(L.items, (it) => it.cls === 'axis-label y'), half = estimateWidth(y0.runs[0].text, 7) / 2, rad = (y0.rot * Math.PI) / 180;
+      const corners = [[-half, 0], [half, 0], [-half, -5.04], [half, -5.04]].map(([p, q]) => [y0.x + p * Math.cos(rad) - q * Math.sin(rad), y0.y + p * Math.sin(rad) + q * Math.cos(rad)]);
+      const out = corners.some(([cx, cy]) => cx < -0.5 || cy < -0.5 || cx > L.widthPt + 0.5 || cy > L.heightPt + 0.5);
+      if (out) assert.ok(L.cutOff.includes('K (r.l.u.)'), `${where}: the y title off the page is named`);
+    }
+  }
+});
+
+test('a slanted axis title is moved along its own edge onto a small page', () => {
+  const L = layoutFigure(spec({ widthMm: 44.5 })), y = find(L.items, (it) => it.cls === 'axis-label y');
+  assert.ok(Math.abs(y.rot) > 50 && Math.abs(y.rot) < 70, `slanted: ${y.rot}`);
+  assert.deepEqual(L.cutOff.filter((t) => t === 'K (r.l.u.)'), []);
+  // Still on the line of its own edge: the same distance from it as in a figure where it was not moved.
+  const off = (l, it) => { const [[x0, y0], , , [x1, y1]] = l.frame.corners; return Math.abs((x1 - x0) * (it.y - y0) - (y1 - y0) * (it.x - x0)) / Math.hypot(x1 - x0, y1 - y0); };
+  const big = layoutFigure(spec()), yBig = find(big.items, (it) => it.cls === 'axis-label y');
+  close(off(L, y), off(big, yBig), 1e-6, 'distance from the edge');
+});
+
+test('a title wider than the page is named as cut off; at full column width nothing is', () => {
+  assert.deepEqual(layoutFigure(spec()).cutOff, []);
+  const title = 'A title that is far too long for a single column of a journal to hold on one line of it';
+  assert.deepEqual(layoutFigure(spec({ title })).cutOff, [title]);
+});
+
+test('superscripts: the chosen smallest size, raised 0.42 of the text size', () => {
+  const bars = [{ scale: { scale: 'log', min: 1e-5, max: 5e6, soft: 1 }, lut: LUT, letter: '' }];
+  const svg = figureSVG(layoutFigure(spec({ bars, fontPt: 8, supMinPt: 6 })), RASTER);
+  assert.match(svg, /<tspan dy="-3.36" font-size="6">6<\/tspan>/);
 });

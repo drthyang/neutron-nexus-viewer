@@ -6,7 +6,7 @@ import test from 'node:test';
 import fontkit from '@pdf-lib/fontkit';
 import * as PDFLib from 'pdf-lib';
 
-import { layoutFigure, PT_PER_MM, rasterize, rasterSize } from '../js/figure.js';
+import { figureSVG, layoutFigure, PT_PER_MM, rasterize, rasterSize } from '../js/figure.js';
 import { figurePDF } from '../js/figure-pdf.js';
 
 // The fonts the page loads from jsDelivr, from the same pinned packages.
@@ -146,3 +146,21 @@ function extractContent(doc) {
   const streams = contents instanceof PDFArray ? contents.asArray().map((r) => doc.context.lookup(r)) : [contents];
   return streams.map(decode).join('\n');
 }
+
+test('superscripts have the same size and rise in the PDF as in the SVG', async () => {
+  const bars = [{ scale: { scale: 'linear', min: 0, max: 1e6, soft: 1 }, lut: LUT, letter: '' }];
+  const { L, doc } = await makePDF({ bars, supMinPt: 6 });
+  const tspan = figureSVG(L, null).match(/data-value="1000000"[^>]*>10<tspan dy="-([\d.]+)" font-size="([\d.]+)">6</);
+  assert.deepEqual([Number(tspan[1]), Number(tspan[2])], [2.94, 6]);
+  const page = doc.getPages()[0], contents = page.node.Contents();
+  const streams = contents instanceof PDFArray ? contents.asArray().map((r) => doc.context.lookup(r)) : [contents];
+  // Every text-showing operator's size and baseline: the exponent is the only text at 6 pt.
+  const shown = [...streams.map(decode).join('\n').matchAll(/\/\S+ ([\d.]+) Tf[\s\S]*?([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) Tm/g)]
+    .map((m) => ({ size: Number(m[1]), x: Number(m[6]), y: Number(m[7]) }));
+  const sup = shown.filter((t) => t.size === 6);
+  assert.ok(sup.length >= 1, 'an exponent at 6 pt');
+  for (const e of sup) {
+    const base = shown.filter((t) => t.size === 7 && t.x < e.x && Math.abs(e.y - t.y - 2.94) < 0.01);
+    assert.ok(base.length >= 1, `the exponent at ${e.x}, ${e.y} stands 2.94 pt above its 10`);
+  }
+});
