@@ -1,6 +1,6 @@
 // What the Production tab keeps, apart from the page so it can be tested: the
 // numbers typed in its fields, which dataset and slice a typed region or title
-// belongs to, and what a session kept by an earlier version says.
+// belongs to, the scale in words, and what a session kept by an earlier version says.
 
 import { fontName, isListed } from './fonts.js';
 
@@ -26,6 +26,21 @@ export const datasetId = (name, size, { valid, min, max }) => JSON.stringify([na
  */
 export const regionKey = ({ a }, slice) => JSON.stringify([a, slice]);
 export const titleKey = ({ shown }, slice) => JSON.stringify([shown, slice]);
+
+/** Is `r` a region ({ u, v }) a slice can be drawn over: both ends of each axis, the minimum below the maximum? */
+export const isRegion = (r) => ['u', 'v'].every((k) => r?.[k]?.length === 2 && r[k].every(Number.isFinite) && r[k][0] < r[k][1]);
+
+/** The region of a slice whose fields are not on screen, as they would give it: the one typed for it, if it is one, else its `view`; to the fields' 6 digits. */
+export function shownRegion(typed, view) {
+  const r = isRegion(typed) ? typed : view, read = (x) => fieldNumber(fieldText(x));
+  return { u: r.u.map(read), v: r.v.map(read) };
+}
+
+/** How long a unit of each axis is on the page, `mm` = { u, v }: "H 3.74 and K 3.74 mm per r.l.u.", "H 3.74 mm per r.l.u., E 0.5 mm per meV". */
+export function scaleText([x, y], mm) {
+  const num = (v) => String(Number(v.toPrecision(4))), per = (a) => `mm per ${a.units || 'unit'}`;
+  return x.units === y.units ? `${x.name} ${num(mm.u)} and ${y.name} ${num(mm.v)} ${per(x)}` : `${x.name} ${num(mm.u)} ${per(x)}, ${y.name} ${num(mm.v)} ${per(y)}`;
+}
 
 /** The fonts a session from before MOTIF's list kept ('page', the page's own font, is no longer offered). */
 const OLD_FONTS = { sans: 'Helvetica', serif: 'Times New Roman', page: 'Helvetica' };

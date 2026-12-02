@@ -11,6 +11,9 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 - **Production tab: MOTIF's 26 fonts**, or any other by name; one that is not installed is marked. The PDF embeds the
   13 free ones themselves. For the others it uses a stand-in, which the panel names; for Helvetica, Arial, Times New
   Roman, Georgia and Menlo it has the same letter widths.
+- **Production tab: *Same scale in every slice***, a switch (off by default) that draws all the slices at one scale, so
+  a unit of K is as long in H–K as in K–L. Each slice filled its own page, and at one page width and 100 % their scales
+  differed (by 1.5 in a hexagonal crystal). The length of a unit of each axis is now written in the panel.
 - **Production tab: two text sizes and the ticks**: tick labels and titles each have a size, and the axis ticks point in
   or out, on any of the four edges. *Default style* brings the default ones back.
 

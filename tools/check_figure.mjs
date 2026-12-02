@@ -9,7 +9,8 @@
 // colorbar on top and hidden. Then the journals: what choosing one sets (its width, text size,
 // lines and dpi), the rules it checks, shares of a column, and a label cut off on a
 // small panel; the fonts (MOTIF's list, one typed, one not installed, each file's font);
-// the ticks' direction and edges, and the Default style button. On a phone: the settings under the preview, nothing wider
+// the ticks' direction and edges, and the Default style button; the same scale in every
+// slice, measured on the saved files. On a phone: the settings under the preview, nothing wider
 // than the screen, the iOS pixel limit, and the two example datasets compared,
 // each with its own colorbar. It writes the exports and screenshots to OUT_DIR.
 //
@@ -274,6 +275,51 @@ try {
   check(await reopened() === 'IUCr / iucr / iucr-1', 'the journal is kept for the session');
   check(await reopened({ journal: 'science-2', widthMm: 121 }) === 'AAAS / science / science-2', 'a session that kept a column as its journal opens on that column');
   check((await reopened({ journal: 'custom', widthMm: 100 })).startsWith('none'), 'a session with a custom width opens without a journal');
+
+  // ---- The same scale in every slice ----
+  // Measured on the saved files, from the frame's corners: the length of a unit of each axis, in mm.
+  const unitMm = (svg) => {
+    const c = svg.match(/<polygon class="frame" points="([^"]+)"/)[1].split(' ').map((t) => t.split(',').map(Number));
+    const [, u0, u1, v0, v1] = svg.match(/data-region-u="(\S+) (\S+)" data-region-v="(\S+) (\S+)"/).map(Number);
+    const mm = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / PT_PER_MM;
+    return { u: mm(c[0], c[1]) / (u1 - u0), v: mm(c[1], c[2]) / (v1 - v0) };
+  };
+  const slices = async (name) => {
+    const got = {};
+    for (const key of ['hk', 'hl', 'kl']) {
+      await page.click(`#pr-slice button[data-value="${key}"]`);
+      await page.waitForTimeout(250);
+      await filesReady(page);
+      const svg = (await save(page, '#pr-svg', `scale_${name}_${key}.svg`)).toString('utf8');
+      got[key] = { ...unitMm(svg), width: svgAttr(svg, 'width'), desc: svg.match(/<desc>([^<]*)/)[1], zoom: await page.textContent('#pr-zoom-pct'), note: await page.textContent('#pr-scale-note') };
+    }
+    return got;
+  };
+  const mm3 = (x) => x.toFixed(3), same = (a, b) => Math.abs(a / b - 1) < 1e-4;
+  await page.click('#pr-slice button[data-value="hk"]');
+  await page.click('#pr-region-view');
+  await choose('#pr-publisher', 'none');
+  check(!(await page.isChecked('#pr-match')), 'the same scale in every slice is off by default');
+  const own = await slices('own');
+  check(Math.abs(own.kl.u / own.hk.v - 1.5) < 0.02, `off: K ${mm3(own.hk.v)} mm per r.l.u. in H–K, ${mm3(own.kl.u)} in K–L (1.5 times, as the hexagonal H–K is 1.5 times as wide)`);
+  await page.click('label.switch:has(#pr-match)');
+  const one = await slices('matched');
+  check(same(one.hk.v, one.kl.u) && same(one.hk.u, one.hl.u) && same(one.hl.v, one.kl.v), `on: K ${mm3(one.hk.v)} and ${mm3(one.kl.u)} mm in H–K and K–L, H ${mm3(one.hk.u)} and ${mm3(one.hl.u)} in H–K and H–L, L ${mm3(one.hl.v)} and ${mm3(one.kl.v)} in H–L and K–L`);
+  check(same(one.hk.u, own.hk.u) && new Set(Object.values(one).map((x) => x.width)).size === 1, `the slice with the least room (H–K) as it was, every page ${one.hk.width} wide`);
+  check(Object.values(one).every((x) => x.zoom === one.hk.zoom), `Fit: one zoom for every slice (${one.hk.zoom})`);
+  check(Object.values(one).every((x) => /the same in H–K, H–L and K–L\. H–K has the least room/.test(x.note) && /Scale .* mm per r\.l\.u\., the same in H–K, H–L, K–L\./.test(x.desc)), `the panel and the files say it: ${one.kl.note}`);
+  // Another slice's region is part of it.
+  await page.click('#pr-slice button[data-value="hk"]');
+  await setRegion(page, [-2, 2], [-2, 2]);
+  await page.waitForTimeout(250);
+  const cut = await slices('region');
+  check(same(cut.hk.v, cut.kl.u) && same(cut.hk.u, cut.hl.u) && same(cut.kl.u, own.kl.u), `H–K cut to ±2: H–L and K–L set the scale, K ${mm3(cut.hk.v)} and ${mm3(cut.kl.u)} mm`);
+  await page.screenshot({ path: join(out, `desktop_same_scale_${engine}.png`) });
+  await page.click('#pr-slice button[data-value="hk"]');
+  await page.click('#pr-region-view');
+  await page.click('label.switch:has(#pr-match)');
+  const back = await slices('off_again');
+  check(['hk', 'hl', 'kl'].every((k) => same(back[k].u, own[k].u) && same(back[k].v, own[k].v) && !/Scale H|Scale K/.test(back[k].desc)), 'off again: each slice fills its page as before');
 
   // Back to the views: they are shown and drawn again.
   await page.click('#mode-tabs button[data-value="views"]');
