@@ -132,6 +132,9 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 /**
  * The figure laid out on its page. `spec`:
  * - widthMm; heightMm (null: from the plot's aspect, keeping the plane's metric)
+ * - scale: the largest scale the plot is drawn at, in pt per unit of the plane's metric (matchedScale();
+ *   without it the plot fills its room). A plot smaller than its room is centred in it. Only for a plane
+ *   with a metric (plot.equal): one without has no scale to match, and is stretched to its room
  * - fontPt (tick labels), labelPt (axis titles, colorbar label, title; fontPt without it),
  *   supMinPt (the smallest a superscript is set), font (a name, fonts.js), lineWidthPt,
  *   background ('white' | 'transparent')
@@ -148,8 +151,9 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
  * `measure(text, sizePt)` gives text widths (estimateWidth() by default).
  * Returns { widthPt, heightPt, widthMm, heightMm, frame: { x, y, w, h, corners }, map, items, ... }:
  * `items` is the display list in pt (y down), `frame` the plot area, and `map` the plane's
- * placement on the page (toUV() inverts it); `supPt` is the superscripts' size (null without
- * any), `cutOff` the texts that do not fit on the page.
+ * placement on the page (toUV() inverts it); `unitMm` is the length on the page of one unit of u
+ * and of v, each along its own axis; `supPt` is the superscripts' size (null without any), `cutOff`
+ * the texts that do not fit on the page.
  */
 export function layoutFigure(spec, measure = estimateWidth) {
   // f: the tick labels' size, F: the axis titles'.
@@ -209,7 +213,8 @@ export function layoutFigure(spec, measure = estimateWidth) {
   // The plot area: the plane's metric kept (a plane whose axes share units is never stretched).
   const ratio = equal ? (xmax - xmin) / (ymax - ymin) : 1;
   const fixedH = spec.heightMm ? spec.heightMm * PT_PER_MM : null;
-  let m = marginsFor(100), aw, ah, shiftX = 0, shiftY = 0, H;
+  const most = equal && spec.scale > 0 ? spec.scale * (xmax - xmin) : Infinity;
+  let m = marginsFor(100), aw, ah, shiftX = 0, shiftY = 0, H, scaled = false;
   const place = () => {
     const availW = W - left - m.right;
     shiftX = shiftY = 0;
@@ -226,11 +231,23 @@ export function layoutFigure(spec, measure = estimateWidth) {
         ah = availH; aw = ah * ratio; shiftX = (availW - aw) / 2;
       } else { aw = availW; ah = aw / ratio; shiftY = (availH - ah) / 2; }
     }
+    // The scale given: never above what fits, so nothing leaves the page.
+    scaled = aw > most;
+    if (scaled) {
+      ah *= most / aw;
+      aw = most;
+      shiftX = (availW - aw) / 2;
+      if (fixedH == null) H = m.top + ah + bottom;
+      else shiftY = (H - m.top - bottom - ah) / 2;
+    }
   };
   place();
   m = marginsFor(bars.length && right ? ah : aw);
   place();
-  if (!(aw > 10 && ah > 10)) throw new Error('The figure is too small for its lettering: choose a larger size or a smaller font.');
+  if (!(aw > 10 && ah > 10)) {
+    throw new Error(scaled ? 'At the scale of the other slices this plot is too small to draw: give it a larger region, or turn off the same scale.'
+      : 'The figure is too small for its lettering: choose a larger size or a smaller font.');
+  }
 
   const sx = aw / (xmax - xmin), sy = ah / (ymax - ymin);
   const fx = left + shiftX, fy = m.top + shiftY;
@@ -397,8 +414,30 @@ export function layoutFigure(spec, measure = estimateWidth) {
     supPt: texts.some((it) => it.runs.some((r) => r.sup)) ? sup : null, supSize: sup, cutOff,
     fontPt: f, labelPt: F, lineWidthPt: lw, ticks: ticksOn, font: fontName(spec.font), background: spec.background,
     region: { u: [u0, u1], v: [v0, v1] }, frame: { x: fx, y: fy, w: aw, h: ah, corners }, map,
+    unitMm: { u: (sx * lx) / PT_PER_MM, v: Math.hypot(sx * ly * cos, sy * ly * sin) / PT_PER_MM },
     missing: spec.missing ?? '#e8ecf1', description: spec.description ?? '', items,
   };
+}
+
+/**
+ * The one scale at which every figure of `specs` (planes of one metric, see layoutFigure()) fits its
+ * page, so a unit of an axis they share is as long on each: { scale (pt per unit of the metric),
+ * by (the index of the figure with the least room, which sets it), heightMm (the tallest page's) }.
+ * A figure that cannot be drawn on its page at all has no say; null when none can.
+ */
+export function matchedScale(specs, measure = estimateWidth) {
+  const drawn = (spec, scale) => { try { return layoutFigure({ ...spec, scale }, measure); } catch { return null; } };
+  let scale = Infinity, by = -1;
+  // Again at the scale found: a plot drawn smaller can have less room (without a colorbar, its last number reaches further past its edge).
+  for (let pass = 0, last = null; last !== scale && pass < 20; pass++) {
+    last = scale;
+    specs.forEach((spec, i) => {
+      const s = drawn(spec, scale)?.map.sx ?? Infinity;
+      if (s < scale * (1 - 1e-12)) { scale = s; by = i; }
+    });
+  }
+  if (by < 0) return null;
+  return { scale, by, heightMm: Math.max(...specs.map((spec) => drawn(spec, scale)?.heightMm ?? 0)) };
 }
 
 /**

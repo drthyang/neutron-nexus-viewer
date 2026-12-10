@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { datasetId, fieldNumber, fieldText, readSession, regionKey, titleKey } from '../js/production-state.js';
+import { datasetId, fieldNumber, fieldText, isRegion, readSession, regionKey, scaleText, shownRegion, titleKey } from '../js/production-state.js';
 
 test('an empty field is no number, not 0', () => {
   for (const text of ['', ' ', '\t']) assert.ok(Number.isNaN(fieldNumber(text)), JSON.stringify(text));
@@ -62,4 +62,23 @@ test('a session from before MOTIF\'s fonts and the two text sizes is read as wha
   assert.deepEqual(readSession({ font: 'Arial', fontTyped: true }), { font: 'Arial', fontTyped: true });
   assert.deepEqual(readSession({ font: 'Some Font' }), { font: 'Some Font', fontTyped: true });
   assert.deepEqual(readSession(null), {});
+});
+
+test('the region of a slice not on screen: the one typed for it, if it is one, else its view, as its fields would give it', () => {
+  const view = { u: [-10 / 3, 10 / 3], v: [-5, 5] }, typed = { u: [-2, 2], v: [0, 1.5] };
+  assert.deepEqual(shownRegion(typed, view), typed);
+  assert.deepEqual(shownRegion(undefined, view), { u: [-3.33333, 3.33333], v: [-5, 5] });
+  // A region being typed, or stored with an empty field (null in JSON), is none.
+  for (const r of [{ u: [NaN, 2], v: [0, 1] }, { u: [null, 2], v: [0, 1] }, { u: [2, 2], v: [0, 1] }, { u: [3, 2], v: [0, 1] }, { u: [0, 1] }, {}, null]) {
+    assert.equal(isRegion(r), false);
+    assert.deepEqual(shownRegion(r, view), { u: [-3.33333, 3.33333], v: [-5, 5] });
+  }
+  assert.equal(isRegion(typed), true);
+});
+
+test('the scale in words: the length of a unit of each axis', () => {
+  const hkl = (name) => ({ name, units: 'r.l.u.' });
+  assert.equal(scaleText([hkl('H'), hkl('K')], { u: 3.73812, v: 3.73812 }), 'H 3.738 and K 3.738 mm per r.l.u.');
+  assert.equal(scaleText([hkl('K'), { name: 'E', units: 'meV' }], { u: 12.5, v: 0.51234 }), 'K 12.5 mm per r.l.u., E 0.5123 mm per meV');
+  assert.equal(scaleText([{ name: 'x', units: '' }, { name: 'y', units: '' }], { u: 1, v: 2 }), 'x 1 and y 2 mm per unit');
 });
