@@ -58,6 +58,7 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     if (c >= qmin && c <= qmax && Number.isFinite(intensity[k])) keep.push(k);
   }
   if (keep.length < 3) throw new Error(`Only ${keep.length} shells with data lie between ${qmin} and ${qmax} Å⁻¹.`);
+  const gaps = windowGaps(edges, keep);
   const n = keep.length, q = new Float64Array(n), width = new Float64Array(n), I = new Float64Array(n), dI = new Float64Array(n);
   keep.forEach((k, i) => {
     q[i] = (edges[k] + edges[k + 1]) / 2;
@@ -135,11 +136,33 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
   }
   return {
     spikes: spikeCheck(iq, keep, q),
+    // Shells without data between the window's first and last: [Q from, Q to, shells].
+    gaps, gapNote: gapNote(gaps),
     // The index of each value's shell in iq's shells (shells without data are left out).
     shells: Int32Array.from(keep),
     q, width, S, dS, F, dF, intensity: I, alpha, scale: mode === 'adhoc' && scaleDegree > 0 ? scale : null, scaleDegree: mode === 'adhoc' ? scaleDegree : 0, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
     coefficients: xray ? null : { bAvg2: comp.bAvg2, b2Avg: comp.b2Avg, bTot2: comp.bTot2, laue: comp.laue, laueCoherent: comp.laueCoherent },
   };
+}
+
+/** The runs of shells without data between the first and the last of `keep`: [[Q from, Q to, shells]]. */
+function windowGaps(edges, keep) {
+  const gaps = [];
+  for (let i = 1; i < keep.length; i++) {
+    if (keep[i] > keep[i - 1] + 1) gaps.push([edges[keep[i - 1] + 1], edges[keep[i]], keep[i] - keep[i - 1] - 1]);
+  }
+  return gaps;
+}
+
+// A shell without data inside the window is left out of the sum for G(r), as the Q beyond the
+// window's ends is: F(Q) counts as 0 there. Interpolating F across the gap would invent the
+// Bragg peaks it may hold. Either way G(r) changes (three shells: 2.4% of the largest G in the
+// second review of #20), so the gaps are named.
+function gapNote(gaps) {
+  if (!gaps.length) return null;
+  const count = gaps.reduce((s, g) => s + g[2], 0);
+  const list = gaps.slice(0, 6).map(([lo, hi]) => `${lo.toFixed(2)}–${hi.toFixed(2)}`).join(', ') + (gaps.length > 6 ? ' …' : '');
+  return `${count} shell${count === 1 ? '' : 's'} inside the Q window ha${count === 1 ? 's' : 've'} no data (|Q| ${list} Å⁻¹): they count as F(Q) = 0 in G(r), like the Q beyond the window, which adds ripples. Narrow the window to avoid them, or measure or unmask the gap.`;
 }
 
 /** The least-squares fit of Q·P_d(Q) to F at q (shifted Legendre basis on [0, top]; Gram–Schmidt twice). */
@@ -317,6 +340,7 @@ export function pdfHeader(red, fn) {
     `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
     ...(sq.spikes?.warning ? [`# WARNING: ${sq.spikes.warning} (median single-voxel share ${num(sq.spikes.medianShare)})`] : []),
     ...(sq.spikes?.note ? [`# note: ${sq.spikes.note}`] : []),
+    ...(sq.gapNote ? [`# note: ${sq.gapNote}`] : []),
     ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
   ];
 }

@@ -445,3 +445,19 @@ test('X-ray G_K, D and T are in barn: ⟨b⟩² is r_e²⟨f(0)⟩²', async () 
   const n = { ...red, comp: composition('NiO') };
   close(pdfColumns(n, 'D').y[0], composition('NiO').bAvg2 / 100, 1e-12, 'neutron D');
 });
+
+test('shells without data inside the Q window are named in a note: they count as F(Q) = 0 in G(r)', async () => {
+  // Review of #20 (P3): three missing shells moved G(r) by 2.4% of its largest value, silently.
+  const { reducePowder, pdfHeader } = await import('../js/pdf.js');
+  const edges = Float64Array.from({ length: 41 }, (_, i) => 1 + 0.1 * i), n = 40;
+  const intensity = Float64Array.from({ length: n }, (_, i) => 1 + 0.1 * Math.sin(i));
+  const iq = { edges, intensity, coverage: new Float64Array(n).fill(1) };
+  const full = reducePowder(iq, { formula: 'Ni', mode: 'absolute', qmin: 1, qmax: 5, rmax: 2 }, CUBIC);
+  assert.deepEqual(full.sq.gaps, []);
+  assert.equal(full.sq.gapNote, null);
+  const holed = { ...iq, intensity: intensity.map((x, i) => (i === 10 || i === 11 || i === 25 ? NaN : x)) };
+  const red = reducePowder(holed, { formula: 'Ni', mode: 'absolute', qmin: 1, qmax: 5, rmax: 2 }, CUBIC);
+  assert.deepEqual(red.sq.gaps.map(([lo, hi, k]) => [Number(lo.toFixed(2)), Number(hi.toFixed(2)), k]), [[2, 2.2, 2], [3.5, 3.6, 1]]);
+  assert.match(red.sq.gapNote, /3 shells.*2\.00–2\.20.*3\.50–3\.60.*F\(Q\) = 0/);
+  assert.ok(pdfHeader(red, 'gr').some((l) => /^# note: .*2\.00–2\.20/.test(l)), 'the file header names the gap');
+});

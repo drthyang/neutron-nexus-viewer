@@ -117,6 +117,7 @@ export function setupTotalScattering(hooks) {
       : `absolute (barn sr⁻¹ atom⁻¹${c.radiation === 'xray' ? '; X-rays r_e²f², Compton removed' : ''})`]);
     if (sq.spikes?.warning) rows.push(['⚠ Hot voxels', sq.spikes.warning]);
     else if (sq.spikes?.note) rows.push(['Single-voxel shells', sq.spikes.note]);
+    if (sq.gapNote) rows.push(['⚠ Missing shells', sq.gapNote]);
     if (red.check) rows.push(['Density check', `G(r) slope / −4πρ₀ = ${fmt(red.check.ratio, 3)} over ${fmt(red.check.rmin, 3)}–${fmt(red.check.rmax, 3)} Å (1 if the scale is right)`]);
     el.innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   }
