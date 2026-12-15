@@ -2,19 +2,14 @@
 // scale, self term, Q and r ranges, r_poly, Lorch, ρ₀), the reduction of each dataset's I(Q)
 // with them (pdf.js), the curves the plot draws, and their text files.
 
-import { pdfHeader, qWindow, reducePowder } from './pdf.js';
+import { pdfSeries, pdfText, qWindow, reducePowder } from './pdf.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (x, d = 4) => (Number.isFinite(x) ? String(Number(x.toPrecision(d))).replace('-', '−') : '—');
 const KEY = 'nxv-total-scattering';
 
-/** What each function of the view is: its axis titles, file extension and columns. */
-export const FUNCTIONS = {
-  sq: { label: 'S(Q)', x: 'Q (Å⁻¹)', y: 'S(Q)', ext: 'sq', columns: ['Q', 'S', 'dS'] },
-  fq: { label: 'F(Q)', x: 'Q (Å⁻¹)', y: 'F(Q) = Q[S(Q) − 1] (Å⁻¹)', ext: 'fq', columns: ['Q', 'F', 'dF'] },
-  gr: { label: 'G(r)', x: 'r (Å)', y: 'G(r) (Å⁻²)', ext: 'gr', columns: ['r', 'G', 'dG'] },
-};
+export { FUNCTIONS } from './pdf.js';
 
 /**
  * `hooks`: lattice() gives dataset A's cell (or null), changed() is called when a setting
@@ -101,27 +96,6 @@ export function setupTotalScattering(hooks) {
     return value;
   }
 
-  /** A curve for the plot: shells (or r bins) as edges, values, σ, coverage and a count per bin. */
-  function series(fn, red, data) {
-    if (fn === 'gr') {
-      const { r, G, dG } = red.gr, h = red.settings.rstep / 2;
-      const edges = new Float64Array(r.length + 1);
-      r.forEach((x, i) => { edges[i] = x - h; });
-      edges[r.length] = r[r.length - 1] + h;
-      return { ...data, edges, intensity: G, sigma: dG, coverage: null, voxels: new Float64Array(r.length).fill(1), reduction: red };
-    }
-    const sq = red.sq, n = sq.q.length, edges = new Float64Array(n + 1);
-    sq.q.forEach((q, i) => { edges[i] = q - sq.width[i] / 2; });
-    edges[n] = sq.q[n - 1] + sq.width[n - 1] / 2;
-    // The coverage of the shells used, found by their position in A's shells.
-    const first = data.edges.findIndex((e) => Math.abs(e - edges[0]) < 1e-9 * Math.max(1, Math.abs(e)));
-    const coverage = first >= 0 ? data.coverage.slice(first, first + n) : null;
-    return {
-      ...data, edges, intensity: fn === 'sq' ? sq.S : sq.F, sigma: fn === 'sq' ? sq.dS : sq.dF, coverage,
-      voxels: first >= 0 ? data.voxels.slice(first, first + n) : new Float64Array(n).fill(1), reduction: red,
-    };
-  }
-
   /** The coefficients and the reduction's numbers, as rows of the options' list. */
   function describe(red) {
     const el = $('ts-coef');
@@ -146,22 +120,5 @@ export function setupTotalScattering(hooks) {
     el.innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   }
 
-  /** A text file of `fn` for the datasets `sets` ([letter, name, series]), with `header` lines first. */
-  function text(fn, sets, header) {
-    const f = FUNCTIONS[fn], red = sets[0][2].reduction, both = sets.length > 1;
-    const num = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(7))) : 'nan');
-    const lines = [
-      ...header,
-      ...pdfHeader(red, fn),
-      `# ${both ? [f.columns[0], ...sets.flatMap(([k]) => [`${f.columns[1]}_${k}`, `${f.columns[2]}_${k}`])].join(' ') : f.columns.join(' ')}`,
-    ];
-    const first = sets[0][2];
-    for (let b = 0; b < first.intensity.length; b++) {
-      const x = (first.edges[b] + first.edges[b + 1]) / 2;
-      lines.push([num(x), ...sets.flatMap(([, , d]) => [num(d.intensity[b]), num(d.sigma[b])])].join(' '));
-    }
-    return `${lines.join('\n')}\n`;
-  }
-
-  return { settings, windowOf, reduce, series, describe, text };
+  return { settings, windowOf, reduce, series: pdfSeries, describe, text: (fn, sets, header) => pdfText(fn, sets, header) };
 }

@@ -120,6 +120,8 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
   }
   return {
     spikes: spikeCheck(iq, keep, q),
+    // The index of each value's shell in iq's shells (shells without data are left out).
+    shells: Int32Array.from(keep),
     q, width, S, dS, F, dF, intensity: I, alpha, scale: mode === 'adhoc' && scaleDegree > 0 ? scale : null, scaleDegree: mode === 'adhoc' ? scaleDegree : 0, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
     coefficients: xray ? null : { bAvg2: comp.bAvg2, b2Avg: comp.b2Avg, bTot2: comp.bTot2, laue: comp.laue, laueCoherent: comp.laueCoherent },
   };
@@ -369,3 +371,62 @@ export function iqSpikes(iq) {
   }
   return spikeCheck(iq, keep, q);
 }
+
+// ---------------------------------------------------------------- curves and files for the I(Q) view
+
+/** What each function of the view is: its axis titles, file extension and columns. */
+export const FUNCTIONS = {
+  sq: { label: 'S(Q)', x: 'Q (Å⁻¹)', y: 'S(Q)', ext: 'sq', columns: ['Q', 'S', 'dS'] },
+  fq: { label: 'F(Q)', x: 'Q (Å⁻¹)', y: 'F(Q) = Q[S(Q) − 1] (Å⁻¹)', ext: 'fq', columns: ['Q', 'F', 'dF'] },
+  gr: { label: 'G(r)', x: 'r (Å)', y: 'G(r) (Å⁻²)', ext: 'gr', columns: ['r', 'G', 'dG'] },
+};
+
+/** A curve for the plot: shells (or r bins) as edges, values, σ, coverage and a count per bin. */
+export function pdfSeries(fn, red, data) {
+  if (fn === 'gr') {
+    const { r, G, dG } = red.gr, h = red.settings.rstep / 2;
+    const edges = new Float64Array(r.length + 1);
+    r.forEach((x, i) => { edges[i] = x - h; });
+    edges[r.length] = r[r.length - 1] + h;
+    return { ...data, edges, intensity: G, sigma: dG, coverage: null, voxels: new Float64Array(r.length).fill(1), reduction: red };
+  }
+  // The window's shells on the dataset's own edges, each value on its own shell and NaN on
+  // shells without data, so every dataset reduced on the same window has the same bins.
+  const sq = red.sq, e = data.edges, lo = [], value = fn === 'sq' ? sq.S : sq.F, err = fn === 'sq' ? sq.dS : sq.dF;
+  for (let k = 0; k < e.length - 1; k++) {
+    const c = (e[k] + e[k + 1]) / 2;
+    if (c >= sq.qmin && c <= sq.qmax) lo.push(k);
+  }
+  const k0 = lo[0], n = lo.length;
+  const intensity = new Float64Array(n).fill(NaN), sigma = new Float64Array(n).fill(NaN);
+  sq.shells.forEach((k, i) => {
+    if (k >= k0 && k < k0 + n) { intensity[k - k0] = value[i]; sigma[k - k0] = err[i]; }
+  });
+  return {
+    ...data, edges: Float64Array.from(e.slice(k0, k0 + n + 1)), intensity, sigma, coverage: data.coverage.slice(k0, k0 + n),
+    voxels: data.voxels ? data.voxels.slice(k0, k0 + n) : new Float64Array(n).fill(1), reduction: red,
+  };
+}
+
+export function pdfText(fn, sets, header) {
+  const f = FUNCTIONS[fn], red = sets[0][2].reduction, both = sets.length > 1;
+  const num = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(7))) : 'nan');
+  const lines = [
+    ...header,
+    ...pdfHeader(red, fn),
+    `# ${both ? [f.columns[0], ...sets.flatMap(([k]) => [`${f.columns[1]}_${k}`, `${f.columns[2]}_${k}`])].join(' ') : f.columns.join(' ')}`,
+  ];
+  // One row per Q (or r) that any dataset has a value at; each dataset's value at that Q, or nan.
+  const key = (x) => x.toPrecision(10), rows = new Map();
+  sets.forEach(([, , d], j) => {
+    for (let b = 0; b < d.intensity.length; b++) {
+      if (!Number.isFinite(d.intensity[b])) continue;
+      const x = (d.edges[b] + d.edges[b + 1]) / 2, k = key(x);
+      if (!rows.has(k)) rows.set(k, { x, v: sets.map(() => [NaN, NaN]) });
+      rows.get(k).v[j] = [d.intensity[b], d.sigma[b]];
+    }
+  });
+  for (const { x, v } of [...rows.values()].sort((a, c) => a.x - c.x)) lines.push([num(x), ...v.flatMap(([y, e]) => [num(y), num(e)])].join(' '));
+  return `${lines.join('\n')}\n`;
+}
+

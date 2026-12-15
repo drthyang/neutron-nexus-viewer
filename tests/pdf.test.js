@@ -300,3 +300,27 @@ test('the spike guard: isolated hot voxels that dominate the shell means are fla
   assert.match(spiky.spikes.warning, /coverage-edge/);
   assert.ok(spiky.spikes.shells.length > 10 && spiky.spikes.shells.every(([q, s]) => q >= 1 && q <= 7.5 && s > 0.25));
 });
+
+test('missing shells keep their Q in the plotted curve and the files, and datasets align by Q', async () => {
+  const { pdfSeries, pdfText, reducePowder } = await import('../js/pdf.js');
+  // Codex review of #20: shell 2–3 has no data.
+  const iq = { edges: Float64Array.of(1, 2, 3, 4, 5), intensity: Float64Array.of(1, NaN, 2, 3), sigma: Float64Array.of(0.1, NaN, 0.1, 0.1),
+    coverage: Float64Array.of(1, 0, 1, 1), voxels: Float64Array.of(5, 0, 5, 5) };
+  const red = reducePowder(iq, { formula: 'Ni', mode: 'absolute', qmin: 1, qmax: 5, rmax: 2 }, CUBIC);
+  assert.deepEqual(Array.from(red.sq.q), [1.5, 3.5, 4.5]);
+  const s = pdfSeries('sq', red, iq), mid = (b) => (s.edges[b] + s.edges[b + 1]) / 2;
+  const shown = [];
+  for (let b = 0; b < s.intensity.length; b++) if (Number.isFinite(s.intensity[b])) shown.push([mid(b), s.coverage[b]]);
+  assert.deepEqual(shown, [[1.5, 1], [3.5, 1], [4.5, 1]]);
+  // A second dataset missing a different shell: the file's rows are by Q, each value on its own shell.
+  const iq2 = { ...iq, intensity: Float64Array.of(1, 1.5, 2, NaN), coverage: Float64Array.of(1, 1, 1, 0) };
+  const red2 = reducePowder(iq2, { formula: 'Ni', mode: 'absolute', qmin: 1, qmax: 5, rmax: 2 }, CUBIC);
+  const text = pdfText('sq', [['A', 'a', s], ['B', 'b', pdfSeries('sq', red2, iq2)]], []);
+  const rows = text.split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ').map(Number));
+  assert.deepEqual(rows.map((r) => r[0]), [1.5, 2.5, 3.5, 4.5]);
+  const at = (q) => rows.find((r) => r[0] === q);
+  assert.ok(Number.isNaN(at(2.5)[1]) && Number.isFinite(at(2.5)[3]), 'A has no 2.5 shell, B has');
+  assert.ok(Number.isFinite(at(4.5)[1]) && Number.isNaN(at(4.5)[3]), 'B has no 4.5 shell, A has');
+  close(at(1.5)[1], red.sq.S[0], 1e-6, 'A at 1.5');
+  close(at(2.5)[3], red2.sq.S[1], 1e-6, 'B at 2.5');
+});
