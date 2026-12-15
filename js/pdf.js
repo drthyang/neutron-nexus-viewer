@@ -20,6 +20,9 @@
 
 import { composition } from './scattering.js';
 
+/** Shells needed per coefficient of the ad hoc corrections (see structureFactor()). */
+export const MIN_SHELLS_PER_COEFFICIENT = 4;
+
 /** The default Q window: above the shell at the origin, up to where the coverage first drops below `minCoverage`. */
 export function qWindow({ edges, coverage, intensity }, { minCoverage = 0.5 } = {}) {
   const n = edges.length - 1, has = (k) => Number.isFinite(intensity[k]) && coverage[k] >= minCoverage;
@@ -71,6 +74,17 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     level[i] = (xray ? a.b2Avg : a[selfOf]) / 100;
   }
   // α: the least-squares fit of α·level to I (absolute: 1).
+  // The ad hoc corrections fit coefficients that take the shape of F(Q), not only its scale:
+  // the polynomial ⌈n⌉ + 1, and α(Q) of degree k its k terms beyond the constant α. Each takes
+  // a degree of freedom from the signal, so at least MIN_SHELLS_PER_COEFFICIENT shells are asked
+  // for each: otherwise they can absorb the whole signal (three shells and a degree of 5.8 leave
+  // F(Q) = 0).
+  if (mode === 'adhoc') {
+    const poly = rpoly > 0 ? Math.ceil(rpoly * (qmaxinst ?? qmax) / Math.PI) + 1 : 0, smooth = scaleDegree > 0 ? scaleDegree : 0;
+    if (poly + smooth > 0 && n < MIN_SHELLS_PER_COEFFICIENT * (poly + smooth)) {
+      throw new Error(`The ad hoc correction fits ${poly + smooth} shape coefficients (r_poly ${rpoly} Å gives a polynomial of degree ${(rpoly * (qmaxinst ?? qmax) / Math.PI).toFixed(1)}${scaleDegree > 0 ? `, α(Q) degree ${scaleDegree}` : ''}) to ${n} shells; at least ${MIN_SHELLS_PER_COEFFICIENT * (poly + smooth)} are needed. Use a wider Q window, narrower shells, a smaller r_poly or α(Q) degree.`);
+    }
+  }
   let alpha = 1;
   const scale = new Float64Array(n).fill(1);
   if (mode === 'adhoc') {

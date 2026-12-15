@@ -324,3 +324,13 @@ test('missing shells keep their Q in the plotted curve and the files, and datase
   close(at(1.5)[1], red.sq.S[0], 1e-6, 'A at 1.5');
   close(at(2.5)[3], red2.sq.S[1], 1e-6, 'B at 2.5');
 });
+
+test('a correction with more coefficients than the shells can carry is refused, not applied', () => {
+  // Codex review of #20: three shells at 20 Å⁻¹ ask for a polynomial of degree 5.8.
+  const ni = composition('Ni');
+  const iq = { edges: Float64Array.of(20, 20.1, 20.2, 20.3), intensity: Float64Array.of(1, 2, 1), coverage: Float64Array.of(1, 1, 1) };
+  assert.throws(() => structureFactor(iq, ni, { qmin: 20, qmax: 20.3 }), /coefficients.*to 3 shells/);
+  // Without the polynomial the same shells give S(Q), and the smooth scale is refused the same way.
+  assert.ok(structureFactor(iq, ni, { qmin: 20, qmax: 20.3, rpoly: 0 }).F.some((f) => Math.abs(f) > 0.1));
+  assert.throws(() => structureFactor(iq, ni, { qmin: 20, qmax: 20.3, rpoly: 0, scaleDegree: 2 }), /coefficients.*to 3 shells/);
+});
