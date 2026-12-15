@@ -6,6 +6,21 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 
 ### Added
 
+- **S(Q), F(Q) and G(r)** in the I(Q) view: the powder average normalised per atom with a composition (Faber–Ziman
+  weights, ⟨b⟩², ⟨b_tot²⟩ with the incoherent part, the Laue term, ρ₀ from the cell; neutrons from the NIST table,
+  X-rays with Waasmaier–Kirfel form factors), scaled ad hoc as PDFgetX3/N3 do (a single-crystal volume has no absolute
+  scale; optionally with a smooth α(Q) for an I(Q) that rises or falls with its Bragg peaks) or taken as absolute, and
+  transformed to G(r) = 4πr[ρ(r) − ρ₀] over a Q window set by the shell coverage, with
+  an optional Lorch function, σ and a density check; a ρ₀ unusual for a solid asks to check Z against the file's cell. A **hot-voxel guard** warns (in the I(Q) view's caption,
+  the options, the files and the agent tool) when a few voxels, typically at the coverage edge, carry the shell means
+  and look like powder rings, and suggests the mask's edge erosion and outlier cut.
+  Saved as `.sq`, `.fq` and `.gr`. The agent tool
+  `pair_distribution` gives the same, with g, G_K, D and T (G(r) is returned as `g_r[].G`). Validated on a synthetic
+  crystal volume against its exact S(Q) and G(r). Neutron b and σ are the NIST NCNR table of Sears (1992) as printed
+  (b(Mn) = −3.73 fm, as MATERIA); the absolute X-ray scale and G_K, D, T use r_e² = 0.0794 barn per electron²; the ad hoc
+  α weights each shell by Q²ΔQ, so the Bragg-free stretch below the first peak does not bias it; shells without data
+  inside the Q window are named; each compared dataset uses its own cell for ρ₀; an isolated hot voxel warns from a 5%
+  share of its shell.
 - **Production tab: the colorbar can be hidden**, with a *Show colorbar* switch (on by default). The plot takes its
   room in the preview, SVG, PNG and PDF; the position and label are kept for when it is shown again.
 - **Production tab: MOTIF's 26 fonts**, or any other by name; one that is not installed is marked. The PDF embeds the
@@ -19,6 +34,7 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 
 ### Changed
 
+- **Tall popovers scroll** within the room below their button instead of running off the window.
 - **Production tab: what it opens with.** No journal and a default style: 9 pt tick labels, 10 pt titles, 0.5 pt lines,
   ticks in on the bottom, top and left. It was Nature's single column, 7 pt text and outward ticks on the bottom and
   left. The width is still 89 mm, and a journal still sets its own text size.

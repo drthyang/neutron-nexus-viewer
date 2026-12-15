@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 import { imagesOf, ToolError } from './tool.js';
-import { lineCutTool, powderAverageTool, readPoints, sliceVolume } from './tools/analysis.js';
+import { lineCutTool, pairDistributionTool, powderAverageTool, readPoints, sliceVolume } from './tools/analysis.js';
 import { exportNebula3d } from './tools/export.js';
 import { buildMask, setSymmetry } from './tools/processing.js';
 import { closeVolume, describeVolume, openVolume } from './tools/volumes.js';
@@ -22,6 +22,7 @@ export const TOOLS = [
   sliceVolume,
   lineCutTool,
   powderAverageTool,
+  pairDistributionTool,
   readPoints,
   exportNebula3d,
   closeVolume,
@@ -37,12 +38,13 @@ Then:
 - slice_volume: a 2-D slice (HK, HL, KL, … by the axis held fixed) with statistics and a PNG in true geometry to look at.
 - line_cut: a 1-D profile along any line, averaged over a rod, with σ.
 - powder_average: I(|Q|) with coverage and σ.
+- pair_distribution: S(Q), F(Q) = Q[S(Q) − 1] and G(r) = 4πr[ρ(r) − ρ₀] from the composition (Faber–Ziman weights, ⟨b⟩², ⟨b_tot²⟩, ρ₀ from the cell); the scale is ad hoc (PDFgetX3) unless the volume is absolute.
 - read_points: values at points, or at the Bragg nodes of a NEXPLAN bragg_positions file (e.g. forbidden nodes, satellites) for this grid; open_volume's nexplan_grid is the grid to give NEXPLAN as it is, adding q_convention as its nexplan_grid_note says.
 - export_nebula3d: the processed volume as a NEBULA3D input file for the 3D-ΔPDF.
 
 Conventions: coordinates are the volume's own axes (labels such as H, K, L or [H,H,0]); |Q| in Å⁻¹ with 2π; the UB in Mantid's convention, without 2π (a Mantid file's as stored; for a NEBULA3D file, which stores 2π·UB, its ub_matrix divided by 2π); arrays (masks) in the volume's display order, axis 0 fastest, which is the file's own order unless the volume was opened with align_to (then describe_volume's storage gives the file's order too). Files written need overwrite: true to replace an existing file. Several volumes can be open at once (e.g. temperatures): set the same processing on each before comparing.
 
-Limits: nothing is interpolated or smoothed; values are the file's (no background subtraction or absolute scaling). Masked and non-finite voxels are unmeasured. Symmetry averaging needs uniform bins that the operations map onto themselves. Check anything you publish in the viewer itself.`;
+Limits: nothing is interpolated or smoothed; values are the file's (no background subtraction or absolute scaling; pair_distribution's ad hoc scale is approximate). Masked and non-finite voxels are unmeasured. Symmetry averaging needs uniform bins that the operations map onto themselves. Check anything you publish in the viewer itself.`;
 
 /** Validates the arguments and runs the tool; a failure comes back as a message the caller can act on, not a throw. */
 export async function runTool(tool, args, ctx) {

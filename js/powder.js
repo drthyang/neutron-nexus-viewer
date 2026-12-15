@@ -172,6 +172,8 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
   // Voxels already visited as members of an earlier orbit (one bit each).
   const seen = Ng > 1 ? new Int32Array(Math.ceil(volume.length / 32)) : null;
   const weight = new Float64Array(count), sum = new Float64Array(count), spread = new Float64Array(count);
+  // Per shell, the largest part of the summed intensity that one voxel gives, and that voxel.
+  const topPart = new Float64Array(count), topVoxel = new Int32Array(count).fill(-1);
   // Shell edges in |Q|², padded with ±∞: slot v spans [bound[v], bound[v + 1]),
   // slot 0 lies below the shells, slot count + 1 above them, and slot v is
   // shell v − 1 otherwise. From 0, a rounding-negative |Q|² is in the first shell.
@@ -191,7 +193,7 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
         const flat = p0 + s1 * p1 + s2 * p2;
         if (seen !== null && seen[flat >>> 5] & (1 << (flat & 31))) continue;
         // Pool the orbit's measured members. Each distinct member appears |stabilizer| times.
-        let stab = 0, total = 0, valid = 0, errors = 0;
+        let stab = 0, total = 0, valid = 0, errors = 0, vmax = -Infinity, fmax = -1;
         for (let g = 0, o = 0; g < Ng; g++, o += 9) {
           const q0 = M[o] * p0 + M[o + 1] * p1 + M[o + 2] * p2 + T[3 * g];
           const q1 = M[o + 3] * p0 + M[o + 4] * p1 + M[o + 5] * p2 + T[3 * g + 1];
@@ -204,6 +206,7 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
           if (v === v && (mask === null || !mask[f])) {
             total += v;
             valid++;
+            if (v > vmax) { vmax = v; fmax = f; }
             if (variance !== null) errors += variance[f];
           }
         }
@@ -265,20 +268,40 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
           weight[b] += c;
           sum[b] += c * mean;
           spread[b] += c * c * error;
+          // The orbit's largest distinct member gives c·v_max·|stabilizer|/valid of the shell's sum:
+          // valid counts each distinct member |stabilizer| times, as its images repeat.
+          if (c * vmax * stab / valid > topPart[b]) { topPart[b] = c * vmax * stab / valid; topVoxel[b] = fmax; }
         }
       }
     }
     onProgress?.((p2 + 1) / n2);
   }
 
-  const intensity = new Float64Array(count), sigma = new Float64Array(count), coverage = new Float64Array(count);
+  const intensity = new Float64Array(count), sigma = new Float64Array(count), coverage = new Float64Array(count), top = new Float64Array(count);
   for (let b = 0; b < count; b++) {
     const shell = (4 * Math.PI / 3) * (edges[b + 1] ** 3 - edges[b] ** 3);
     intensity[b] = weight[b] > 0 ? sum[b] / weight[b] : NaN;
     sigma[b] = weight[b] > 0 && variance !== null ? Math.sqrt(spread[b]) / weight[b] : NaN;
     coverage[b] = weight[b] * plan.voxel / shell;
+    top[b] = sum[b] > 0 ? topPart[b] / sum[b] : NaN;
   }
-  return { edges: Float64Array.from(edges), intensity, sigma, voxels: weight, coverage, orbits };
+  // How far the top voxel stands above its brightest measured neighbour: a hot voxel stands
+  // alone, a Bragg peak spans a few voxels (Infinity when no neighbour is measured).
+  const isolation = new Float64Array(count).fill(NaN);
+  for (let b = 0; b < count; b++) {
+    const f = topVoxel[b];
+    if (f < 0) continue;
+    const p0 = f % n0, p1 = Math.floor(f / s1) % n1, p2 = Math.floor(f / s2);
+    let most = -Infinity;
+    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (let d = -1; d <= 1; d++) {
+      const q0 = p0 + d, q1 = p1 + c, q2 = p2 + a;
+      if ((!a && !c && !d) || q0 < 0 || q1 < 0 || q2 < 0 || q0 >= n0 || q1 >= n1 || q2 >= n2) continue;
+      const g = q0 + s1 * q1 + s2 * q2, v = volume[g];
+      if (v === v && (mask === null || !mask[g]) && v > most) most = v;
+    }
+    isolation[b] = most > 0 ? volume[f] / most : Infinity;
+  }
+  return { edges: Float64Array.from(edges), intensity, sigma, voxels: weight, coverage, orbits, top, topVoxel, isolation };
 }
 
 function det3(m) {

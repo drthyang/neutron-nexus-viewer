@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { cutAxis, cutEdges, lineCut } from '../../js/cut.js';
 import { cartesianBasis, nominalCell, planeGeometry } from '../../js/nexus.js';
+import { pdfColumns, pdfHeader, reducePowder, SPIKE_MEDIAN_SHARE } from '../../js/pdf.js';
 import { parseBins, powderAverage, powderPlan } from '../../js/powder.js';
 import { averageSlab, selectBins } from '../../js/slab.js';
 import { npyBytes, num, resolvePath, writeOutput } from '../files.js';
@@ -333,6 +334,109 @@ export const powderAverageTool = defineTool({
         ...(csv
           ? ['q,intensity,sigma,coverage,voxels', ...shells.map((s) => row(s).join(','))]
           : ['# Q I sigma coverage voxels', ...shells.map((s) => row(s).join(' '))]),
+      ]).join('\n');
+      out.written = writeOutput(args.output_path, `${text}\n`, args.overwrite);
+    }
+    return out;
+  },
+});
+
+// ---------------------------------------------------------------- S(Q), F(Q) and G(r)
+
+const FILE_FUNCTION = { sq: 'sq', fq: 'fq', gr: 'gr' };
+const FUNCTION_NAMES = { S: 'sq', F: 'fq', G: 'gr', g: 'g', G_K: 'GK', D: 'D', T: 'T' };
+
+export const pairDistributionTool = defineTool({
+  name: 'pair_distribution',
+  title: 'S(Q), F(Q) and G(r) from a volume',
+  description:
+    'Reduces an open volume to the total-scattering functions, as the viewer\'s I(Q) view does with S(Q), F(Q) and G(r): I(|Q|) as powder_average gives it, normalised per atom with the composition, ' +
+    'S(Q) = [I(Q)/α − ⟨b_tot²⟩]/⟨b⟩² + 1 (⟨b_tot²⟩ includes incoherent scattering; X-rays use f(Q)), F(Q) = Q[S(Q) − 1], and G(r) = 4πr[ρ(r) − ρ₀] = (2/π)∫F(Q)M(Q)sin(Qr)dQ (PDFgui/PDFgetX3 convention; Keen 2001, Peterson et al. 2021). ' +
+    'scale "adhoc" (default) fits α and removes a polynomial Q·P_n(Q), n = rpoly·Q_max/π, from F(Q) as PDFgetX3/PDFgetN3 do: a volume from a single crystal has no absolute scale, so S(Q) and G(r) are scaled only approximately (refine a scale factor when fitting) and below rpoly G(r) holds the correction\'s error; "absolute" takes the volume as barn sr⁻¹ per atom (X-rays: r_e²f² per atom, r_e² = 0.0794 barn, Compton already removed). ' +
+    'Returns the coefficients (atomic fractions, ⟨b⟩², ⟨b²⟩, ⟨b_tot²⟩ in fm², the Laue term, Faber–Ziman weights summing to 1, ρ₀ from the cell), the Q window (q_window.missing_shells names shells without data inside it, which count as F(Q) = 0 in G(r)), α, a density check (the slope of G(r) below the first peak over −4πρ₀; 1 when the scale is right) and the curves sampled to `limit` points: s_q [{ q (Å⁻¹), s = S(Q), f = F(Q) (Å⁻¹), sigma_s }] and g_r [{ r (Å), G = G(r) (Å⁻², not g(r)), sigma = σ of G }]. ' +
+    'voxel_spikes guards the shell means: the median over the Q window of the largest share one voxel gives its shell (clean volumes under 0.02; above 0.04 a warning: isolated hot voxels, most often at the coverage edge, dominate I(Q) and look like powder rings; build_mask with edge_radius 1–2 and outlier_k ≈ 5 first, then call again); it also warns of a single shell whose top voxel gives over 5% and stands ≥ 20× above its brightest neighbour (an isolated hot voxel, unless a Bragg peak there is narrower than a voxel); voxel_spikes.note lists every shell where one voxel gives over a quarter, which a sharp low-multiplicity Bragg peak (such as 00l) can do as well. ' +
+    'Not corrected: extinction of strong Bragg peaks, coverage gaps, multiple scattering, absorption, inelasticity, magnetic scattering. With the Bragg peaks masked the transform is diffuse-only, not G(r). output_path writes one function (.sq, .fq, .gr, or `function`) with a header of every value used.',
+  input: z.strictObject({
+    volume_id: volumeId,
+    formula: z.string().min(1).describe('Composition per formula unit, fractional counts allowed for partial occupancy, e.g. "Fe3.26Ge2".'),
+    z: z.number().positive().optional().describe('Formula units per cell (default 1), for ρ₀ = atoms per cell / cell volume.'),
+    radiation: z.enum(['neutron', 'xray']).optional().describe('neutron (default; b from NIST, Sears 1992) or xray (f(Q) of Waasmaier & Kirfel 1995).'),
+    scale: z.enum(['adhoc', 'absolute']).optional().describe('adhoc (default, PDFgetX3/N3) or absolute (the volume already in barn sr⁻¹ per atom; X-rays as r_e²f², Compton removed).'),
+    self_term: z.enum(['total', 'coherent']).optional().describe('Neutrons: subtract ⟨b_tot²⟩ (total, default, incoherent included) or ⟨b²⟩ (coherent only, PDFgetN3).'),
+    bins: z.string().optional().describe('I(Q) shells as Mantid Rebin parameters, as powder_average (default: the shortest bin step in |Q|).'),
+    split: z.number().int().min(1).max(4).optional().describe('Sub-cells per axis per voxel (default 2).'),
+    q_min: z.number().min(0).optional().describe('Q window start, Å⁻¹ (default: the first shell above the origin with coverage ≥ 0.5).'),
+    q_max: z.number().positive().optional().describe('Q window end, Å⁻¹ (default: where shell coverage first drops below 0.5).'),
+    rpoly: z.number().min(0).optional().describe('Ad hoc polynomial extent in Å (default 0.9; 0 for none).'),
+    scale_degree: z.number().int().min(0).max(8).optional().describe('Ad hoc only: 0 (default) one scale α as PDFgetX3; k > 0 a smooth α(Q) = exp P_k(Q) for an I(Q) that rises or falls with its Bragg peaks (a multiplicative normalisation error). Keep k small (1–3).'),
+    lorch: z.boolean().optional().describe('Lorch modification function (default false).'),
+    r_min: z.number().min(0).optional().describe('Default 0.01 Å.'),
+    r_max: z.number().positive().optional().describe('Default 30 Å.'),
+    r_step: z.number().positive().optional().describe('Default 0.01 Å.'),
+    rho0: z.number().positive().optional().describe('Number density in atoms Å⁻³ (default from the composition and the cell).'),
+    function: z.enum(['S', 'F', 'G', 'g', 'G_K', 'D', 'T']).optional().describe('What output_path holds (default from its extension: .sq S, .fq F, .gr G; G otherwise).'),
+    limit: z.number().int().min(10).max(5000).optional().describe('Most points returned per curve (default 200, evenly sampled; output_path gets all).'),
+    output_path: outputPath.optional(),
+    overwrite,
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  run(args, { workspace }) {
+    const d = workspace.get(args.volume_id), { dims, shape, lattice } = d.info;
+    let plan, red;
+    const t0 = performance.now();
+    try {
+      plan = powderPlan(dims, lattice, { bins: parseBins(args.bins ?? ''), split: args.split ?? 2 });
+      const variance = d.readVariance();
+      const iq = powderAverage(d.volume, shape, plan, d.symmetry.maps, d.mask?.bits ?? null, variance);
+      red = reducePowder(iq, {
+        formula: args.formula, z: args.z ?? 1, radiation: args.radiation ?? 'neutron', mode: args.scale ?? 'adhoc', self: args.self_term ?? 'total',
+        qmin: args.q_min ?? null, qmax: args.q_max ?? null, rpoly: args.rpoly ?? 0.9, lorch: args.lorch ?? false, scaleDegree: args.scale_degree ?? 0,
+        rmin: args.r_min ?? 0.01, rmax: args.r_max ?? 30, rstep: args.r_step ?? 0.01, rho0: args.rho0 ?? null,
+      }, lattice);
+    } catch (err) {
+      throw new ToolError(err.message);
+    }
+    const c = red.comp, sq = red.sq, limit = args.limit ?? 200;
+    const sample = (n) => Array.from({ length: Math.min(n, limit) }, (_, i) => Math.round(i * (n - 1) / Math.max(1, Math.min(n, limit) - 1)));
+    const out = {
+      volume_id: d.id,
+      composition: {
+        formula: args.formula, z: red.settings.z, radiation: c.radiation, atoms_per_cell: c.atomsPerCell, fractions: c.fractions,
+        mean_b_squared_fm2: c.bAvg2, mean_square_b_fm2: c.b2Avg, self_term_fm2: c.radiation === 'xray' ? null : c.bTot2,
+        incoherent_fm2: c.radiation === 'xray' ? null : c.incoherent, laue_term: c.radiation === 'xray' ? null : c.laue,
+        faber_ziman: c.weights.map(({ i, j, w }) => ({ pair: `${i}-${j}`, weight: w })),
+        ...(c.radiation === 'xray' ? { note: '⟨b⟩² and ⟨b²⟩ are ⟨f(0)⟩² and ⟨f(0)²⟩ in electrons²; S(Q) uses f(Q) per shell' } : {}),
+      },
+      rho0: red.rho0,
+      ...(red.rho0Note ? { rho0_note: red.rho0Note } : {}),
+      q_window: { min: sq.qmin, max: sq.qmax, shells: sq.q.length,
+        ...(sq.gapNote ? { missing_shells: sq.gaps.map(([from, to, shells]) => ({ q_from: from, q_to: to, shells })), missing_note: sq.gapNote } : {}) },
+      scale: { mode: sq.mode, alpha: sq.alpha, ...(sq.scaleDegree ? { smooth_alpha_degree: sq.scaleDegree, alpha_q_first_last: [sq.scale[0], sq.scale[sq.scale.length - 1]] } : {}), ...(sq.polynomial ? { polynomial_degree: sq.polynomial.degree, rpoly: sq.polynomial.rpoly } : {}),
+        note: sq.mode === 'adhoc' ? 'ad hoc (PDFgetX3): approximate, refine a scale factor when fitting' : `absolute: the volume taken as barn sr⁻¹ per atom${c.radiation === 'xray' ? ' (X-rays: r_e²f², r_e² = 0.0794 barn)' : ''}` },
+      voxel_spikes: { median_single_voxel_share: sq.spikes.medianShare, threshold: SPIKE_MEDIAN_SHARE,
+        shells_over_a_quarter: sq.spikes.shells.slice(0, 20).map(([q, s]) => ({ q, share: s })), ...(sq.spikes.warning ? { warning: sq.spikes.warning } : {}), ...(sq.spikes.note ? { note: sq.spikes.note } : {}) },
+      density_check: red.check ? { ratio: red.check.ratio, r_range: [red.check.rmin, red.check.rmax] } : null,
+      lorch: red.settings.lorch,
+      processing: d.processing(),
+      seconds: (performance.now() - t0) / 1000,
+      s_q: sample(sq.q.length).map((i) => ({ q: sq.q[i], s: sq.S[i], f: sq.F[i], sigma_s: sq.dS[i] })),
+      g_r: sample(red.gr.r.length).map((i) => ({ r: red.gr.r[i], G: red.gr.G[i], sigma: red.gr.dG[i] })),
+    };
+    if (args.output_path) {
+      const ext = (/\.([a-z]+)$/i.exec(args.output_path)?.[1] ?? '').toLowerCase();
+      const fn = args.function ? FUNCTION_NAMES[args.function] : FILE_FUNCTION[ext] ?? 'gr';
+      let cols;
+      try {
+        cols = pdfColumns(red, fn);
+      } catch (err) {
+        throw new ToolError(err.message);
+      }
+      const csv = ext === 'csv', sep = csv ? ',' : ' ';
+      const text = header(d, [
+        `# I(Q) shells: ${plan.bins ? `Rebin ${plan.bins.join(', ')}` : 'given edges'}; voxels split into ${plan.split}^3 sub-cells`,
+        ...pdfHeader(red, fn),
+        csv ? cols.names.join(',') : `# ${cols.names.join(' ')}`,
+        ...Array.from(cols.x, (x, i) => [x, cols.y[i], cols.dy[i]].map(num).join(sep)),
       ]).join('\n');
       out.written = writeOutput(args.output_path, `${text}\n`, args.overwrite);
     }

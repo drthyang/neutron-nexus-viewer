@@ -212,6 +212,31 @@ test('line_cut and powder_average give profiles with the processing applied', as
   assert.match(bad.error, /cannot be 0/);
 });
 
+test('pair_distribution gives S(Q), F(Q) and G(r) with the coefficients it used', async () => {
+  const ws = new Workspace();
+  await call(ws, 'open_volume', { path: fixture('mdhisto_small.nxs'), id: 'v' });
+  const r = await call(ws, 'pair_distribution', { volume_id: 'v', formula: 'Fe3Ge2', z: 2, bins: '0.05', r_max: 10, output_path: join(tmp, 'v.gr') });
+  assert.equal(r.composition.formula, 'Fe3Ge2');
+  assert.ok(Math.abs(r.composition.faber_ziman.reduce((s, w) => s + w.weight, 0) - 1) < 1e-12);
+  assert.ok(r.composition.mean_b_squared_fm2 > 0 && r.composition.self_term_fm2 > r.composition.mean_b_squared_fm2 - 1e-9);
+  assert.ok(r.rho0 > 0);
+  assert.equal(r.scale.mode, 'adhoc');
+  assert.ok(r.q_window.max > r.q_window.min);
+  assert.ok(r.g_r.length > 10 && r.g_r.length <= 400);
+  // Review of #20 (P3): G(r) was returned as `g`, the name of g(r) = 1 + G/(4πρ₀r).
+  assert.deepEqual(Object.keys(r.g_r[0]), ['r', 'G', 'sigma']);
+  assert.deepEqual(Object.keys(r.s_q[0]), ['q', 's', 'f', 'sigma_s']);
+  assert.ok(r.s_q.every((p) => Number.isFinite(p.q)));
+  const text = readFileSync(r.written.path, 'utf8');
+  assert.match(text, /^# Written by NeXus Viewer agent tools/);
+  assert.match(text, /Faber-Ziman weights Fe-Fe/);
+  assert.match(text, /\n# r G dG\n/);
+  const sq = await call(ws, 'pair_distribution', { volume_id: 'v', formula: 'Fe3Ge2', bins: '0.05', function: 'S', output_path: join(tmp, 'v.sq') });
+  assert.match(readFileSync(sq.written.path, 'utf8'), /\n# Q S dS\n/);
+  const bad = await callTool('pair_distribution', { volume_id: 'v', formula: 'Qq2' }, { workspace: ws });
+  assert.match(bad.error, /Qq/);
+});
+
 test('every .csv the tools write starts with # lines, then a header row and rows of equal width', async () => {
   const ws = new Workspace();
   await call(ws, 'open_volume', { path: fixture('mdhisto_small.nxs'), id: 'v' });
@@ -351,4 +376,12 @@ test('every tool has a JSON Schema and is documented in docs/AGENT.md', () => {
     assert.equal(d.input_schema.additionalProperties, false, `${d.name} refuses unknown arguments`);
     assert.ok(docs.includes(`\`${d.name}\``), `${d.name} is missing from docs/AGENT.md`);
   }
+});
+
+test('pair_distribution reports the voxel-spike guard', async () => {
+  const ws = new Workspace();
+  await call(ws, 'open_volume', { path: fixture('mdhisto_small.nxs'), id: 'v' });
+  const r = await call(ws, 'pair_distribution', { volume_id: 'v', formula: 'Ni', bins: '0.05', r_max: 5 });
+  assert.ok(Number.isFinite(r.voxel_spikes.median_single_voxel_share));
+  assert.equal(r.voxel_spikes.threshold, 0.04);
 });

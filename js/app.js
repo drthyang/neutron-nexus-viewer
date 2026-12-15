@@ -11,6 +11,8 @@ import { DOUBLE_TAP_MS, tapTracker } from './gestures.js';
 import { cartesianBasis, isDirect, nominalCell, planeGeometry, reciprocalMetric } from './nexus.js';
 import { parseBins, powderPlan, qExtent } from './powder.js';
 import { setupReindex } from './reindex-ui.js';
+import { FUNCTIONS, setupTotalScattering } from './pdf-ui.js';
+import { spikeCaption } from './pdf.js';
 import { setupRigaku } from './rigaku-ui.js';
 import { setupUBRefine } from './ub-refine-ui.js';
 import { IDENTITY_MAP } from './slab.js';
@@ -69,6 +71,8 @@ let view3d = null, iso = null;
 // (`a` for A, `more[i]` for the dataset in slot i).
 // The 3-D view, I(Q) and the cut share the fourth place in the layouts; `slot` is the one shown.
 let powder = null, cut = null, slot = '3d', powderScale = 'linear', cutScale = 'linear';
+// What the I(Q) view shows: I(Q), or S(Q), F(Q) or G(r) from it (pdf-ui.js, which holds their settings).
+let powderFn = 'iq', totalScattering = null;
 const SLOT_VIEWS = ['3d', 'iq', 'cut'];
 // Counts mask rebuilds, so I(Q) is recomputed after each.
 let maskVersion = 0;
@@ -273,6 +277,8 @@ function togglePopover(button) {
   const left = r.left + r.width / 2 < innerWidth / 2 ? r.left : r.right - w;
   pop.style.left = `${clamp(left, 12, innerWidth - w - 12)}px`;
   pop.style.top = `${r.bottom + 8}px`;
+  // A tall popover scrolls within the room below its button rather than running off the window.
+  pop.style.maxHeight = `${Math.max(160, innerHeight - r.bottom - 20)}px`;
 }
 
 document.addEventListener('click', (e) => {
@@ -995,6 +1001,7 @@ function setupPowder() {
   const shell = viewShell('iq', slotSwitch('iq'), 'Powder average');
   shell.actions.innerHTML = `
     <button type="button" class="btn btn-ghost btn-xs zoom-reset" hidden title="${RESET_ZOOM_TITLE}">Reset zoom</button>
+    <div class="segmented sm pq-fn" role="group" aria-label="Function shown"><button type="button" data-value="iq" title="I(Q): the powder average, in the file's units">I(Q)</button><button type="button" data-value="sq" title="S(Q), the total-scattering structure factor (set the composition in the options)">S(Q)</button><button type="button" data-value="fq" title="F(Q) = Q[S(Q) − 1]">F(Q)</button><button type="button" data-value="gr" title="G(r) = 4πr[ρ(r) − ρ₀], the pair distribution function: the sine transform of F(Q)">G(r)</button></div>
     <div class="segmented sm pq-scale" role="group" aria-label="Intensity scale"><button type="button" data-value="linear" title="Linear intensity scale">Lin</button><button type="button" data-value="log" title="Logarithmic intensity scale">Log</button></div>
     <button type="button" class="icon-btn" title="I(Q) options" aria-haspopup="dialog" aria-expanded="false" data-pop="pop-iq">${ICONS.gear}</button>
     <button type="button" class="icon-btn data" title="Download I(Q) as text: Q, I, σ, coverage and voxels per shell">${ICONS.download}</button>
@@ -1024,22 +1031,34 @@ function setupPowder() {
     compute: q('.view-cta'), requested: false, stale: true, download: false, plan: null, zoom: null, drag: null, view: null, at: null, step: null,
     // As a plot (see drawCurves()):
     xMin: 0, title: 'I(Q)',
-    log: () => powderScale === 'log', band: () => $('iq-band').checked, cover: () => $('iq-coverage').checked,
-    end: powderEnd, xLabel: () => 'Q (Å⁻¹)', yLabel: (log) => (log ? 'I(Q), log scale' : 'I(Q)'),
+    log: () => powderFn === 'iq' && powderScale === 'log', band: () => $('iq-band').checked, cover: () => powderFn !== 'gr' && $('iq-coverage').checked,
+    end: powderEnd, xLabel: () => (powderFn === 'iq' ? 'Q (Å⁻¹)' : FUNCTIONS[powderFn].x),
+    yLabel: (log) => (powderFn !== 'iq' ? FUNCTIONS[powderFn].y : log ? 'I(Q), log scale' : 'I(Q)'),
+    // S(Q), F(Q) or G(r) of a dataset's I(Q) (null when it cannot be computed; see powderSeries()).
+    series: (data) => powderSeries(data),
     empty: () => {
       // Before it is asked for, the view holds only its Compute button.
       if (!powder.compute.hidden) return null;
       const busy = [powder.a, ...powder.more].some((l) => l.busy), failed = layerOf(powder, shownIndex()).error;
+      const reduction = !busy && !failed && powderFn !== 'iq' && powder.a.data ? powderReduction(powder.a.data) : null;
+      if (reduction?.error) return { text: `${FUNCTIONS[powderFn].label}: ${reduction.error}`, error: true };
       return { text: busy ? 'Computing I(Q)…' : failed || 'I(Q) appears here once computed.', error: !busy && !!failed };
     },
     extras: (data) => [binsLabel(powder.plan.bins), `voxels split ${data.split}³`, data.order > 1 ? data.symmetry : 'no symmetry',
-      data.masked && mask ? `mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : 'no mask'],
+      data.masked && mask ? `mask ${pct((mask.edge + mask.outlier) / mask.measured)}` : 'no mask',
+      ...(data.reduction ? [data.reduction.settings.formula, data.reduction.sq.mode === 'adhoc' ? 'ad hoc scale' : 'absolute scale',
+        `Q ${fmt(data.reduction.sq.qmin)}–${fmt(data.reduction.sq.qmax)} Å⁻¹${powderFn === 'gr' && data.reduction.settings.lorch ? ', Lorch' : ''}`] : [])],
     // The shell: Q, d = 2π/Q, and I ± σ with the coverage for each dataset.
     readout: (b, layers) => {
       const value = (d) => (Number.isFinite(d.intensity[b])
         ? `${fmtValue(d.intensity[b])}${Number.isFinite(d.sigma[b]) ? ` ± ${fmtValue(d.sigma[b])}` : ''} (${pct(d.coverage[b])} covered)`
         : 'no data');
       const Q = shellMid(layers[0].data, b);
+      if (powderFn !== 'iq') {
+        const v = (d) => (Number.isFinite(d.intensity[b]) ? `${fmtValue(d.intensity[b])}${Number.isFinite(d.sigma[b]) ? ` ± ${fmtValue(d.sigma[b])}` : ''}` : 'no data');
+        const head = powderFn === 'gr' ? `r ${fmt(Q, 3)} Å` : `Q ${fmt(Q)} Å⁻¹`;
+        return `${head}  →  ${FUNCTIONS[powderFn].label} ${layers.map((l) => `${layers.length > 1 ? `${l.letter} ` : ''}${v(l.data)}`).join(' · ')}`;
+      }
       return `Q ${fmt(Q)} Å⁻¹  d ${fmt(2 * Math.PI / Q, 3)} Å  →  ${layers.map((l) => `${layers.length > 1 ? `${l.letter} ` : ''}${value(l.data)}`).join(' · ')}`;
     },
   };
@@ -1057,6 +1076,17 @@ function setupPowder() {
   }
   syncBinsSlider();
   setSegmented(q('.pq-scale'), powderScale);
+  setSegmented(q('.pq-fn'), powderFn);
+  q('.pq-scale').hidden = powderFn !== 'iq';
+  segmented(q('.pq-fn'), (value) => {
+    powderFn = value;
+    q('.pq-scale').hidden = value !== 'iq';
+    // Q and r axes differ: a zoom does not carry over.
+    setCurveZoom(powder, null);
+    persist();
+    showTotalScattering();
+    drawPlot(powder);
+  });
   segmented(q('.pq-scale'), (value) => {
     powderScale = value;
     // The intensity axis changes, so a zoom keeps its Q range only.
@@ -1071,7 +1101,7 @@ function setupPowder() {
   for (const input of [powder.bins, powder.qmin, powder.qmax]) input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
   wirePlot(powder);
   q('.data').onclick = downloadPowder;
-  q('.save').onclick = () => savePlotPNG(powder, `${shownStem()}_IQ.png`);
+  q('.save').onclick = () => savePlotPNG(powder, `${shownStem()}_${powderFn === 'iq' ? 'IQ' : FUNCTIONS[powderFn].label.replace(/[()]/g, '')}.png`);
   showPowder();
 }
 
@@ -2797,6 +2827,7 @@ function powderResult(k, msg, message = '') {
   if (layer.wanted) sendPowder(layer, workerOf(k));
   else endJob(`iq-${'abcd'[k]}`);
   showPowder();
+  showTotalScattering();
   drawPlot(powder);
   finishPowderDownload();
 }
@@ -2856,6 +2887,12 @@ function showPowder() {
   statusEl.textContent = `${sets.length > 1 ? `${listText(sets.map(([k]) => k))}: ` : ''}${facts.join(' · ')}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`;
   powder.caption.textContent = `${A.split > 1 ? `${A.split}³ split` : 'centres'}${A.order > 1 ? ` · ${A.symmetry}` : ''}${A.masked ? ' · masked' : ''}${A.errors ? ' · ±σ' : ''}`;
   powder.caption.title = `${facts.join('\n')}\nVoxels split into ${A.split}³ sub-cells · ${sets.map(([k, l]) => `${sets.length > 1 ? `${k} ` : ''}${l.data.seconds.toFixed(1)} s`).join(', ')}`;
+  // The spike guard (pdf.js) on every dataset: a few hot voxels that carry the shell means.
+  const spikes = spikeCaption(sets.map(([k, l]) => [k, l.data]));
+  if (spikes) {
+    powder.caption.textContent += ` · ${spikes.label}`;
+    powder.caption.title = `${spikes.title}\n\n${powder.caption.title}`;
+  }
 }
 
 /** Show the I(Q) view: in the fourth place, or as the single view. */
@@ -2880,7 +2917,48 @@ function finishPowderDownload() {
   if ([powder.a, ...readyOthers().map((d) => powder.more[d.slot])].some((l) => l.busy || l.wanted)) return;
   powder.download = false;
   if (!powder.a.data) return;
-  download(new Blob([powderText()], { type: 'text/plain' }), `${setStem(curveSets(powder).map(([, name]) => stemOf(name)))}_IQ.dat`);
+  const stem = setStem(curveSets(powder).map(([, name]) => stemOf(name)));
+  if (powderFn !== 'iq') {
+    const sets = curveSets(powder).map(([k, name, d]) => [k, name, powderSeries(d)]).filter(([, , d]) => d);
+    if (!sets.length) return;
+    const header = [`# ${FUNCTIONS[powderFn].label} of ${listText(sets.map(([k, name]) => (sets.length > 1 ? `${k} = ${name}` : name)))}`,
+      `# from I(Q), the powder average: shells ${binsLabel(powder.plan.bins)}; ${sets[0][2].order > 1 ? sets[0][2].symmetry : 'no symmetry'}; ${sets[0][2].masked && mask ? 'masked' : 'no mask'}`];
+    download(new Blob([totalScattering.text(powderFn, sets, header)], { type: 'text/plain' }), `${stem}.${FUNCTIONS[powderFn].ext}`);
+    return;
+  }
+  download(new Blob([powderText()], { type: 'text/plain' }), `${stem}_IQ.dat`);
+}
+
+/** S(Q), F(Q) and G(r) of dataset `data`'s I(Q), on A's Q window: { comp, rho0, sq, gr, check } or { error }. */
+function powderReduction(data) {
+  let window;
+  try {
+    window = totalScattering.windowOf(powder.a.data);
+  } catch (err) {
+    return { error: err.message };
+  }
+  return totalScattering.reduce(data, window, powderLattice(data));
+}
+
+/** The cell of the dataset whose I(Q) is `data`: each dataset's ρ₀ comes from its own file. */
+function powderLattice(data) {
+  if (data === powder.a.data) return meta?.lattice ?? null;
+  const d = readyOthers().find((o) => powder.more[o.slot]?.data === data);
+  return d?.meta?.lattice ?? null;
+}
+
+/** The curve of the function shown for dataset `data`: its I(Q), or S(Q), F(Q) or G(r) from it (null if it cannot be computed). */
+function powderSeries(data) {
+  if (powderFn === 'iq') return data;
+  if (!powder.a.data) return null;
+  const reduction = powderReduction(data);
+  return reduction.error ? null : totalScattering.series(powderFn, reduction, data);
+}
+
+/** The coefficients and numbers of A's reduction, in the I(Q) options. */
+function showTotalScattering() {
+  if (!totalScattering) return;
+  totalScattering.describe(powder?.a.data ? powderReduction(powder.a.data) : null);
 }
 
 /** The datasets with a curve in `plot` (I(Q) or the cut), A first: [letter, file name, data]. */
@@ -2943,7 +3021,8 @@ function powderText() {
 function shownLayers(plot) {
   const shown = compareShown(), only = shown && shown !== 'split' ? shownIndex() : null;
   return curveSets(plot).filter(([letter]) => only === null || LETTERS[only] === letter)
-    .map(([letter, name, data]) => ({ letter, name, data, color: CURVE[letter] }));
+    .map(([letter, name, data]) => ({ letter, name, data: plot.series ? plot.series(data) : data, color: CURVE[letter] }))
+    .filter((l) => l.data);
 }
 
 /**
@@ -4267,6 +4346,7 @@ function restore() {
   // The box zoom is one-shot, and the Zoom and Move modes of older versions are gone: they open in Navigate.
   setClickMode(saved.clickMode === 'cut' ? 'cut' : 'navigate');
   if (['linear', 'log'].includes(saved.iqScale)) powderScale = saved.iqScale;
+  if (['iq', 'sq', 'fq', 'gr'].includes(saved.iqFn)) powderFn = saved.iqFn;
   if (['1', '2', '3'].includes(saved.iqSplit)) setSegmented($('iq-split'), saved.iqSplit);
   if (typeof saved.iqBand === 'boolean') $('iq-band').checked = saved.iqBand;
   if (typeof saved.iqCoverage === 'boolean') $('iq-coverage').checked = saved.iqCoverage;
@@ -4285,7 +4365,7 @@ function persist() {
   const values = {
     cmap: cmapChoice, scale: $('scale').dataset.value, angles: $('angles').checked, guides: $('guides').checked, grid: $('grid').checked,
     clickMode: clickMode === 'box' ? 'navigate' : clickMode,
-    iqScale: powderScale, iqSplit: $('iq-split').dataset.value, iqBand: $('iq-band').checked, iqCoverage: $('iq-coverage').checked,
+    iqScale: powderScale, iqFn: powderFn, iqSplit: $('iq-split').dataset.value, iqBand: $('iq-band').checked, iqCoverage: $('iq-coverage').checked,
     cutScale, cutBand: $('cut-band').checked,
   };
   try { localStorage.setItem('nxv-settings', JSON.stringify(values)); } catch { /* storage unavailable */ }
@@ -4328,6 +4408,11 @@ setupRigaku({
   datasetA: () => (panels.length ? meta : null),
 });
 // Reindex A with a new UB (reindex-ui.js), in A's worker; the result opens the same way.
+// S(Q), F(Q) and G(r) in the I(Q) view (pdf-ui.js): its settings live in the I(Q) options.
+totalScattering = setupTotalScattering({
+  changed: () => { showTotalScattering(); drawPlot(powder); },
+});
+
 reindexUI = setupReindex({
   openFile: (file) => {
     pendingCompare = [];

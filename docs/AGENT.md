@@ -5,12 +5,12 @@
 The viewer's analysis is also available as tools for AI agents. The tools are in `agent/`, and
 `agent/main.js` serves them as a [Model Context Protocol](https://modelcontextprotocol.io) server on
 stdio, so Claude Code, Claude Desktop or any other MCP client can use them. An agent can open a
-reduced volume, set symmetry averaging and a mask, look at slices, take line cuts and I(Q), read the
+reduced volume, set symmetry averaging and a mask, look at slices, take line cuts, I(Q), S(Q) and G(r), read the
 intensity at Bragg nodes from NEXPLAN, and export the processed volume for NEBULA3D, all by calling
 tools.
 
 The tools call the viewer's own modules (`js/nexus.js`, `slab.js`, `cut.js`, `symmetry.js`,
-`mask.js`, `powder.js`, `export.js`), so for the same choices they give the viewer's numbers. The
+`mask.js`, `powder.js`, `pdf.js`, `scattering.js`, `export.js`), so for the same choices they give the viewer's numbers. The
 page itself does not change and still needs nothing installed.
 
 ## Setup
@@ -48,6 +48,7 @@ that combine them.
 | `slice_volume` | A slice by the axis held fixed: statistics, Auto color range, a PNG in true geometry; values as `.npy`, `.csv` or `.png`. | Slice views |
 | `line_cut` | A 1-D profile along any line, averaged over a rod, with σ; `.csv` or the viewer's text format. | Cut mode |
 | `powder_average` | I(\|Q\|) with σ and shell coverage; `.csv` or the viewer's text format. | I(Q) |
+| `pair_distribution` | S(Q), F(Q) = Q[S(Q) − 1] and G(r) = 4πr[ρ(r) − ρ₀] from a composition, with the coefficients used (⟨b⟩², ⟨b_tot²⟩, Laue term, Faber–Ziman weights, ρ₀), the Q window, the ad hoc scale, a hot-voxel guard (`voxel_spikes`) and a density check; the curves as `s_q` [{q, s, f, sigma_s}] and `g_r` [{r, G, sigma}] (G is G(r), not g(r)); writes `.sq`, `.fq`, `.gr` or g, G_K, D, T. | I(Q) view → S(Q), F(Q), G(r) |
 | `read_points` | Values at points, with box statistics; takes NEXPLAN `bragg_positions` files and summarises by class (present, systematic absence, satellite, …). | Hover readout |
 | `export_nebula3d` | The masked, symmetrized volume, with σ, as a NEBULA3D input file. | Export → Open in NEBULA3D |
 | `close_volume` | Frees a volume's memory. | — |
