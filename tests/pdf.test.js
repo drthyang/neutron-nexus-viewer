@@ -428,3 +428,20 @@ test('absolute scale: an ideal gas, I = the self term in barn sr⁻¹ atom⁻¹,
   const y = flat(nn, () => nn.bTot2 / 100);
   assert.ok(maxAbs(y.S.map((v) => v - 1)) < 1e-12, 'neutron');
 });
+
+test('X-ray G_K, D and T are in barn: ⟨b⟩² is r_e²⟨f(0)⟩²', async () => {
+  // Review of #20 (P2): for NiO with G = 1, D was ⟨f(0)⟩²/100 = 3.24 instead of r_e²⟨f(0)⟩² = 25.7 barn Å⁻².
+  const { pdfColumns } = await import('../js/pdf.js');
+  const { xrayFormFactor } = await import('../js/scattering.js');
+  const re2 = 2.8179403262 ** 2 / 100, f0 = (xrayFormFactor('Ni', 0) + xrayFormFactor('O', 0)) / 2;
+  const r = Float64Array.of(1, 2), G = Float64Array.of(1, 1), rho0 = 0.1;
+  const red = { comp: composition('NiO', { radiation: 'xray' }), rho0, sq: {}, gr: { r, G, dG: Float64Array.of(0.1, 0.1) } };
+  const D = pdfColumns(red, 'D'), T = pdfColumns(red, 'T'), GK = pdfColumns(red, 'GK');
+  close(D.y[0], re2 * f0 * f0, 1e-9, 'D (barn Å⁻²)');
+  close(D.dy[0], 0.1 * re2 * f0 * f0, 1e-9, 'σ_D');
+  close(T.y[1], re2 * f0 * f0 * (1 + 4 * Math.PI * rho0 * 2), 1e-9, 'T');
+  close(GK.y[1], re2 * f0 * f0 / (4 * Math.PI * rho0 * 2), 1e-9, 'G_K');
+  // Neutrons are unchanged: ⟨b⟩² in fm², /100 for barn.
+  const n = { ...red, comp: composition('NiO') };
+  close(pdfColumns(n, 'D').y[0], composition('NiO').bAvg2 / 100, 1e-12, 'neutron D');
+});

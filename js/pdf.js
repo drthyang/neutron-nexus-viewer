@@ -224,8 +224,8 @@ export function transform(sq, { rmin = 0.01, rmax = 30, rstep = 0.01, lorch = fa
 }
 
 /**
- * The other real-space functions from G(r), with ρ₀ (atoms Å⁻³) and ⟨b⟩² (fm²; G_K, D and T
- * in barn as Keen's): g = 1 + G/(4πρ₀r), G_K = ⟨b⟩²(g − 1), D = ⟨b⟩²G, T = D + 4πρ₀r⟨b⟩²,
+ * The other real-space functions from G(r), with ρ₀ (atoms Å⁻³) and ⟨b⟩² (fm²; for X-rays
+ * r_e²⟨f(0)⟩², composition()'s bAvg2 × unitFm2; G_K, D and T in barn as Keen's): g = 1 + G/(4πρ₀r), G_K = ⟨b⟩²(g − 1), D = ⟨b⟩²G, T = D + 4πρ₀r⟨b⟩²,
  * R = rG + 4πρ₀r².
  */
 export function convert(r, G, { rho0, bAvg2 }) {
@@ -297,9 +297,9 @@ const FN_TEXT = {
   fq: 'F(Q) = Q[S(Q) - 1]',
   gr: 'G(r) = 4*pi*r*[rho(r) - rho0] = (2/pi) Int F(Q) M(Q) sin(Qr) dQ',
   g: 'g(r) = 1 + G(r)/(4*pi*rho0*r)',
-  GK: 'G_K(r) = <b>^2 [g(r) - 1], barn (Keen)',
-  D: 'D(r) = <b>^2 G(r), barn/A^2 (Keen)',
-  T: 'T(r) = D(r) + 4*pi*rho0*r*<b>^2, barn/A^2 (Keen)',
+  GK: 'G_K(r) = <b>^2 [g(r) - 1], barn (Keen; X-rays <b>^2 = r_e^2 <f(0)>^2)',
+  D: 'D(r) = <b>^2 G(r), barn/A^2 (Keen; X-rays <b>^2 = r_e^2 <f(0)>^2)',
+  T: 'T(r) = D(r) + 4*pi*rho0*r*<b>^2, barn/A^2 (Keen; X-rays <b>^2 = r_e^2 <f(0)>^2)',
 };
 
 /** The commented header lines of a file of `fn` ('sq', 'fq', 'gr', 'g', 'GK', 'D' or 'T') from reducePowder()'s `red`. */
@@ -328,10 +328,12 @@ export function pdfColumns(red, fn) {
   if (fn === 'fq') return { x: sq.q, y: sq.F, dy: sq.dF, names: ['Q', 'F', 'dF'] };
   if (fn === 'gr') return { x: gr.r, y: gr.G, dy: gr.dG, names: ['r', 'G', 'dG'] };
   if (!(red.rho0 > 0)) throw new Error(`${fn} needs the number density ρ₀.`);
-  const c = convert(gr.r, gr.G, { rho0: red.rho0, bAvg2: red.comp.bAvg2 });
+  // ⟨b⟩² in fm²: for X-rays r_e²⟨f(0)⟩².
+  const bAvg2 = red.comp.bAvg2 * (red.comp.unitFm2 ?? 1);
+  const c = convert(gr.r, gr.G, { rho0: red.rho0, bAvg2 });
   // σ scales with G: g by 1/(4πρ₀r), D and T by ⟨b⟩², G_K by ⟨b⟩²/(4πρ₀r).
   const scale = (f) => Float64Array.from(gr.dG, (e, i) => e * f(gr.r[i]));
-  const b2 = red.comp.bAvg2 / 100, k = 4 * Math.PI * red.rho0;
+  const b2 = bAvg2 / 100, k = 4 * Math.PI * red.rho0;
   if (fn === 'g') return { x: gr.r, y: c.g, dy: scale((r) => 1 / (k * r)), names: ['r', 'g', 'dg'] };
   if (fn === 'GK') return { x: gr.r, y: c.GK, dy: scale((r) => b2 / (k * r)), names: ['r', 'G_K', 'dG_K'] };
   if (fn === 'D') return { x: gr.r, y: c.D, dy: scale(() => b2), names: ['r', 'D', 'dD'] };
