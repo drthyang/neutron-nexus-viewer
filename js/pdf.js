@@ -429,6 +429,20 @@ export function iqSpikes(iq) {
   return spikeCheck(iq, keep, q);
 }
 
+/**
+ * The I(Q) view's caption flag for the spike guard over every dataset `sets` ([letter, I(Q)]):
+ * null when none warns, else { label, title } naming the datasets that do (when there are several).
+ */
+export function spikeCaption(sets) {
+  const warn = sets.map(([k, data]) => [k, data && iqSpikes(data).warning]).filter(([, w]) => w);
+  if (!warn.length) return null;
+  const several = sets.length > 1;
+  return {
+    label: `⚠ hot voxels${several ? ` in ${warn.map(([k]) => k).join(', ')}` : ''}`,
+    title: warn.map(([k, w]) => (several ? `${k}: ${w}` : w)).join('\n\n'),
+  };
+}
+
 // ---------------------------------------------------------------- curves and files for the I(Q) view
 
 /** What each function of the view is: its axis titles, file extension and columns. */

@@ -12,7 +12,7 @@ import { cartesianBasis, isDirect, nominalCell, planeGeometry, reciprocalMetric 
 import { parseBins, powderPlan, qExtent } from './powder.js';
 import { setupReindex } from './reindex-ui.js';
 import { FUNCTIONS, setupTotalScattering } from './pdf-ui.js';
-import { iqSpikes } from './pdf.js';
+import { spikeCaption } from './pdf.js';
 import { setupRigaku } from './rigaku-ui.js';
 import { setupUBRefine } from './ub-refine-ui.js';
 import { IDENTITY_MAP } from './slab.js';
@@ -2887,11 +2887,11 @@ function showPowder() {
   statusEl.textContent = `${sets.length > 1 ? `${listText(sets.map(([k]) => k))}: ` : ''}${facts.join(' · ')}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`;
   powder.caption.textContent = `${A.split > 1 ? `${A.split}³ split` : 'centres'}${A.order > 1 ? ` · ${A.symmetry}` : ''}${A.masked ? ' · masked' : ''}${A.errors ? ' · ±σ' : ''}`;
   powder.caption.title = `${facts.join('\n')}\nVoxels split into ${A.split}³ sub-cells · ${sets.map(([k, l]) => `${sets.length > 1 ? `${k} ` : ''}${l.data.seconds.toFixed(1)} s`).join(', ')}`;
-  // The spike guard (pdf.js): a few hot voxels that carry the shell means.
-  const spikes = iqSpikes(A);
-  if (spikes.warning) {
-    powder.caption.textContent += ' · ⚠ hot voxels';
-    powder.caption.title = `${spikes.warning}\n\n${powder.caption.title}`;
+  // The spike guard (pdf.js) on every dataset: a few hot voxels that carry the shell means.
+  const spikes = spikeCaption(sets.map(([k, l]) => [k, l.data]));
+  if (spikes) {
+    powder.caption.textContent += ` · ${spikes.label}`;
+    powder.caption.title = `${spikes.title}\n\n${powder.caption.title}`;
   }
 }
 
@@ -2937,7 +2937,14 @@ function powderReduction(data) {
   } catch (err) {
     return { error: err.message };
   }
-  return totalScattering.reduce(data, window);
+  return totalScattering.reduce(data, window, powderLattice(data));
+}
+
+/** The cell of the dataset whose I(Q) is `data`: each dataset's ρ₀ comes from its own file. */
+function powderLattice(data) {
+  if (data === powder.a.data) return meta?.lattice ?? null;
+  const d = readyOthers().find((o) => powder.more[o.slot]?.data === data);
+  return d?.meta?.lattice ?? null;
 }
 
 /** The curve of the function shown for dataset `data`: its I(Q), or S(Q), F(Q) or G(r) from it (null if it cannot be computed). */
@@ -4403,7 +4410,6 @@ setupRigaku({
 // Reindex A with a new UB (reindex-ui.js), in A's worker; the result opens the same way.
 // S(Q), F(Q) and G(r) in the I(Q) view (pdf-ui.js): its settings live in the I(Q) options.
 totalScattering = setupTotalScattering({
-  lattice: () => meta?.lattice ?? null,
   changed: () => { showTotalScattering(); drawPlot(powder); },
 });
 

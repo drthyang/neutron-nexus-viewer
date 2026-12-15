@@ -12,8 +12,8 @@ const KEY = 'nxv-total-scattering';
 export { FUNCTIONS } from './pdf.js';
 
 /**
- * `hooks`: lattice() gives dataset A's cell (or null), changed() is called when a setting
- * changes. Returns settings(), reduce(data, window) (cached; { error } when it cannot),
+ * `hooks`: changed() is called when a setting changes. Returns settings(), reduce(data,
+ * window, lattice) (with the dataset's own cell, or null; cached; { error } when it cannot),
  * windowOf(data), series(fn, reduction, data) for the plot, describe(reduction) for the
  * options, and text(fn, sets, header) for a download.
  */
@@ -82,13 +82,16 @@ export function setupTotalScattering(hooks) {
     return { qmin: s.qmin ?? w.qmin, qmax: s.qmax ?? w.qmax };
   }
 
-  /** The reduction of one dataset's I(Q) over `window` (A's, so that every dataset has the same shells). */
-  function reduce(data, window) {
+  /**
+   * The reduction of one dataset's I(Q) over `window` (A's, so that every dataset has the same
+   * shells), with that dataset's own cell `lattice` for ρ₀ (a dataset is a file of its own).
+   */
+  function reduce(data, window, lattice) {
     const key = `${version} ${window.qmin} ${window.qmax}`, hit = cache.get(data);
     if (hit?.key === key) return hit.value;
     let value;
     try {
-      value = reducePowder(data, { ...settings(), ...window }, hooks.lattice());
+      value = reducePowder(data, { ...settings(), ...window }, lattice ?? null);
     } catch (err) {
       value = { error: err.message };
     }
