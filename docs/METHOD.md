@@ -81,12 +81,12 @@ S(Q) = [I(Q)/α − ⟨b<sub>tot</sub>²⟩]/⟨b⟩² + 1,  F(Q) = Q[S(Q) − 1
 
 Above 0.04 the view's caption says *⚠ hot voxels*, the I(Q) options and the file headers give a warning, and the agent tool reports it (`voxel_spikes`). The warning suggests the mask's edge erosion (1–2) and outlier cut before S(Q). Shells where one voxel gives over a quarter are listed in a note. A sharp Bragg peak can do that too: in the masked TOPAZ volume, 00l on the 6-fold axis fills two narrow shells. A hot voxel inside the measured region can also do it; the edge mask alone left a dozen such shells, and the outlier cut (k = 5) removed them.
 
-The guard also warns for a single such shell when its voxel stands **20 times or more above its brightest measured neighbour**. A Bragg peak spans a few voxels, while a hot voxel stands alone. The threshold comes from measurements:
+The guard also warns for a single shell where one voxel gives **over 5%** of the intensity and stands **20 times or more above its brightest measured neighbour**. A Bragg peak spans a few voxels, while a hot voxel stands alone. The share is low because one voxel 1000 times its neighbours gives only a fifth of a shell of 3 000 voxels, yet raises its mean by a third (a test case; with the earlier ¼ it was silent). The thresholds come from measurements:
 - the 00l peak: 5.1;
 - the hot voxels of the two unmasked volumes: median 209 and 529, up to 6×10⁵;
 - one voxel of 10⁶ in a flat volume (a test case): 10⁶. It raises its shell's mean from 1 to about 4 000 while the median share stays 0.005.
 
-Hot voxels in clusters stand lower (down to 0.3) and are left to the median rule. A Bragg peak narrower than a voxel can also stand alone. The warning says so: check the listed |Q| against the reflections.
+With the 5% share, no shell of the two hexagonal TOPAZ volumes masked with 6/mmm stands 20 times above its neighbours, and the examples stand at most 1.5. A third volume in a monoclinic setting, masked with only 2/m, keeps two isolated hot voxels (hundreds of times their neighbours, over a quarter of their shells) that warned before this change too: an outlier cut with four equivalents removes less. Hot voxels in clusters stand lower (down to 0.3) and are left to the median rule. A Bragg peak narrower than a voxel can also stand alone. The warning says so: check the listed |Q| against the reflections.
 
 **Density check**: the least-squares slope of G(r) through the origin, from max(r<sub>poly</sub>, 0.5 Å) to 90% of where G first turns positive, divided by −4πρ₀. It is 1 when the scale is right.
 

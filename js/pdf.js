@@ -386,11 +386,14 @@ export const SPIKE_MEDIAN_SHARE = 0.04;
 // Shells where one voxel gives more than a quarter of the sum are listed: in the masked
 // volumes none, after the edge mask alone a few (single interior spikes the outlier cut removes).
 export const SPIKE_SHELL_SHARE = 0.25;
-// Such a shell warns on its own when its voxel stands SPIKE_ISOLATION times above its brightest
-// measured neighbour. Measured: a sharp Bragg peak on a 6-fold axis (00l, masked TOPAZ volume)
-// 5.1; the hot voxels of two unmasked volumes, median 209 and 529 (up to 6×10⁵). Hot voxels that
-// come in clusters stand lower (down to 0.3) and are left to the median rule.
+// A shell warns on its own when one voxel gives over SPIKE_ISOLATED_SHARE of it and stands
+// SPIKE_ISOLATION times above its brightest measured neighbour. Measured: a sharp Bragg peak on a
+// 6-fold axis (00l, masked TOPAZ volume) 5.1; the hot voxels of two unmasked volumes, median 209
+// and 529 (up to 6×10⁵). Hot voxels that come in clusters stand lower (down to 0.3) and are left
+// to the median rule. The share is low because an isolated voxel 1000× its neighbours gives only
+// a fifth to a quarter of a shell of a few thousand voxels, yet raises it by a third.
 export const SPIKE_ISOLATION = 20;
+export const SPIKE_ISOLATED_SHARE = 0.05;
 
 /** The spike guard over the shells `keep` of `iq` (centres `q`): { medianShare, shells, warning }. */
 export function spikeCheck(iq, keep, q) {
@@ -400,10 +403,8 @@ export function spikeCheck(iq, keep, q) {
     const t = iq.top[k];
     if (!Number.isFinite(t)) return;
     shares.push(t);
-    if (t > SPIKE_SHELL_SHARE) {
-      shells.push([q[i], t]);
-      if (iq.isolation?.[k] >= SPIKE_ISOLATION) isolated.push([q[i], t, iq.isolation[k]]);
-    }
+    if (t > SPIKE_SHELL_SHARE) shells.push([q[i], t]);
+    if (t > SPIKE_ISOLATED_SHARE && iq.isolation?.[k] >= SPIKE_ISOLATION) isolated.push([q[i], t, iq.isolation[k]]);
   });
   shares.sort((a, b) => a - b);
   const h = shares.length >> 1, medianShare = !shares.length ? NaN : shares.length % 2 ? shares[h] : (shares[h - 1] + shares[h]) / 2;
@@ -412,7 +413,7 @@ export function spikeCheck(iq, keep, q) {
   const warning = medianShare > SPIKE_MEDIAN_SHARE
     ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. ${fix}`
     : isolated.length
-      ? `In ${isolated.length} shell${isolated.length === 1 ? '' : 's'} (|Q| ${list(isolated)} Å⁻¹) one voxel gives over a quarter of the intensity and stands at least ${SPIKE_ISOLATION} times above its brightest neighbour (up to ${Number(Math.max(...isolated.map((r) => r[2])).toPrecision(2))}×): a hot voxel, unless a Bragg peak there is narrower than a voxel. ${fix}`
+      ? `In ${isolated.length} shell${isolated.length === 1 ? '' : 's'} (|Q| ${list(isolated)} Å⁻¹) one voxel gives over ${Math.round(SPIKE_ISOLATED_SHARE * 100)}% of the intensity (up to ${Math.round(Math.max(...isolated.map((r) => r[1])) * 100)}%) and stands at least ${SPIKE_ISOLATION} times above its brightest neighbour (up to ${Number(Math.max(...isolated.map((r) => r[2])).toPrecision(2))}×): a hot voxel, unless a Bragg peak there is narrower than a voxel. ${fix}`
       : null;
   // Not a warning: a sharp Bragg peak of low multiplicity, such as 00l on a 6-fold axis, can
   // fill most of a narrow shell. Listed so that a remaining hot voxel can be told apart.

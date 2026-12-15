@@ -503,3 +503,24 @@ test('ad hoc α is not biased by the Bragg-free stretch below the first peak (fc
     assert.ok(Math.abs(ratio - 1) < 0.04, `window from ${qmin}: largest G ${ratio} of the absolute one`);
   }
 });
+
+test('the spike guard warns of an isolated hot voxel that gives a fifth of its shell, not only over a quarter', () => {
+  // Review of #20 (for the owner, 7b): on a 61³ volume one voxel 1000× its neighbours raised its
+  // shell by a third, under the ¼ share, with neither a warning nor a note.
+  const m = 61, h = (m - 1) / 2, axis = (letter) => ({ label: letter, frame: 'HKL', units: 'r.l.u.', basis: parseBasis(`[${[...'HKL'].map((x) => (x === letter ? x : 0))}]`),
+    edges: Float64Array.from({ length: m + 1 }, (_, i) => -h - 0.5 + i) });
+  const dims = [axis('H'), axis('K'), axis('L')], cell = { a: 2 * Math.PI, b: 2 * Math.PI, c: 2 * Math.PI, alpha: 90, beta: 90, gamma: 90 };
+  const at = (x, y, z) => (x + h) + m * ((y + h) + m * (z + h));
+  const plan = powderPlan(dims, cell, { edges: Array.from({ length: 57 }, (_, i) => 1 + 0.5 * i), split: 1 });
+  const ni = composition('Ni'), window = { mode: 'absolute', qmin: 1, qmax: 29 };
+  const hot = new Float32Array(m ** 3).fill(1);
+  hot[at(20, 7, 3)] = 1000; // |Q| 21.4: its shell holds about 3000 voxels
+  const iq = powderAverage(hot, [m, m, m], plan, [IDENTITY_MAP], null, null), k = iq.edges.findIndex((e) => e > 21.4) - 1;
+  assert.ok(iq.top[k] > 0.1 && iq.top[k] < 0.25, `share ${iq.top[k]}`);
+  const s = structureFactor(iq, ni, window).spikes;
+  assert.match(s.warning ?? '', /21\.25/, 'warns');
+  // A Bragg peak narrower than a voxel but on a footprint (neighbours a fifth of it) stays quiet.
+  const bragg = Float32Array.from(hot);
+  for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) bragg[at(20 + a, 7 + b, 3 + c)] = 200;
+  assert.equal(structureFactor(powderAverage(bragg, [m, m, m], plan, [IDENTITY_MAP], null, null), ni, window).spikes.warning, null);
+});
