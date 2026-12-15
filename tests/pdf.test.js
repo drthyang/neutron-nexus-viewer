@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { parseBasis } from '../js/nexus.js';
+import { convert, densityCheck, qWindow, structureFactor, transform } from '../js/pdf.js';
+import { powderAverage, powderPlan } from '../js/powder.js';
+import { composition } from '../js/scattering.js';
+import { IDENTITY_MAP } from '../js/slab.js';
+
+const gauss = (x, s) => Math.exp(-x * x / (2 * s * s)) / (s * Math.sqrt(2 * Math.PI));
+const maxAbs = (a) => a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+// Shells of width dq from q0 to q1, as powderAverage() returns them.
+function shells(q0, q1, dq, f) {
+  const n = Math.round((q1 - q0) / dq), edges = Float64Array.from({ length: n + 1 }, (_, i) => q0 + i * dq);
+  const q = Float64Array.from({ length: n }, (_, i) => (edges[i] + edges[i + 1]) / 2);
+  return { edges, q, width: new Float64Array(n).fill(dq), values: q.map(f) };
+}
+
+// A pair at d with Gaussian width σ and weight A: F(Q) = (A/d) e^{−σ²Q²/2} sin(Qd), whose sine
+// transform over 0 < Q < ∞ is exactly G(r) = (A/d)[N(r − d; σ) − N(r + d; σ)].
+const pair = { A: 3, d: 2.5, s: 0.12 };
+const pairF = (q) => (pair.A / pair.d) * Math.exp(-pair.s * pair.s * q * q / 2) * Math.sin(q * pair.d);
+const pairG = (r) => (pair.A / pair.d) * (gauss(r - pair.d, pair.s) - gauss(r + pair.d, pair.s));
+
+test('the sine transform of an analytic pair is exact', () => {
+  const s = shells(0, 80, 0.002, pairF);
+  const out = transform({ q: s.q, width: s.width, F: s.values }, { rmin: 0.01, rmax: 8, rstep: 0.01 });
+  const err = maxAbs(out.r.map((r, i) => out.G[i] - pairG(r)));
+  assert.ok(err < 1e-5 * maxAbs(out.G), `max error ${err}`);
+  assert.equal(out.r.length, 800);
+  close(out.r[0], 0.01, 1e-12, 'r0');
+});
+
+test('a finite Q window and the Lorch function match a direct quadrature', () => {
+  const qmax = 12, s = shells(0.5, qmax, 0.01, pairF);
+  for (const lorch of [false, true]) {
+    const out = transform({ q: s.q, width: s.width, F: s.values }, { rmin: 0.5, rmax: 6, rstep: 0.05, lorch });
+    // Simpson's rule on a 40× finer grid over the same window [0.5, 12].
+    const n = 4600, h = (qmax - 0.5) / n;
+    const ref = out.r.map((r) => {
+      let sum = 0;
+      for (let k = 0; k <= n; k++) {
+        const q = 0.5 + k * h, m = lorch ? Math.sin(Math.PI * q / qmax) / (Math.PI * q / qmax) : 1;
+        sum += (k === 0 || k === n ? 1 : k % 2 ? 4 : 2) * pairF(q) * m * Math.sin(q * r);
+      }
+      return (2 / Math.PI) * sum * h / 3;
+    });
+    const err = maxAbs(out.G.map((g, i) => g - ref[i]));
+    assert.ok(err < 2e-4 * maxAbs(ref), `${lorch ? 'Lorch' : 'step'}: max error ${err}`);
+  }
+});
+
+test('σ of G(r) is propagated from σ of F(Q)', () => {
+  const s = shells(1, 3, 0.5, () => 1);
+  const out = transform({ q: s.q, width: s.width, F: s.values, dF: new Float64Array(4).fill(0.2) }, { rmin: 1, rmax: 1.01, rstep: 0.01 });
+  const expect = (2 / Math.PI) * Math.sqrt(s.q.reduce((t, q) => t + (0.2 * Math.sin(q * 1) * 0.5) ** 2, 0));
+  close(out.dG[0], expect, 1e-12, 'σ_G(1)');
+});
+
+test('conversions follow PyStoG / Peterson et al.: g, G_K, D, T, R', () => {
+  const r = Float64Array.of(1, 2, 3), G = Float64Array.of(-0.5, 2, 1), rho0 = 0.07, bAvg2 = 80; // fm²
+  const c = convert(r, G, { rho0, bAvg2 });
+  r.forEach((x, i) => {
+    close(c.g[i], G[i] / (4 * Math.PI * rho0 * x) + 1, 1e-12, 'g');
+    close(c.GK[i], (bAvg2 / 100) * G[i] / (4 * Math.PI * rho0 * x), 1e-12, 'G_K (barn)');
+    close(c.D[i], (bAvg2 / 100) * G[i], 1e-12, 'D');
+    close(c.T[i], (bAvg2 / 100) * (G[i] + 4 * Math.PI * rho0 * x), 1e-12, 'T');
+    close(c.R[i], x * G[i] + 4 * Math.PI * rho0 * x * x, 1e-12, 'R');
+  });
+});
+
+test('the Q window: above the origin shell, up to where coverage first drops below a half', () => {
+  const edges = Float64Array.from({ length: 11 }, (_, i) => i * 0.5);
+  const coverage = Float64Array.of(1, 1, 0.9, 1, 1, 0.7, 0.4, 0.8, 0.2, 0);
+  const intensity = Float64Array.from(coverage, (c) => (c > 0 ? 1 : NaN));
+  assert.deepEqual(qWindow({ edges, coverage, intensity }), { qmin: 0.5, qmax: 3 });
+  assert.deepEqual(qWindow({ edges, coverage, intensity }, { minCoverage: 0.1 }), { qmin: 0.5, qmax: 4.5 });
+});
+
+// ---------------------------------------------------------------- the whole chain on a synthetic crystal
+
+// Rock salt with a = 4 Å: Na at 0, Cl at (½,0,0), U per atom; elastic coherent scattering only
+// (Bragg peaks broadened into 3-D Gaussians of width s in Q) plus the self and Debye–Waller terms:
+//   I(Q) = ⟨b_tot²⟩ − Σ c_j b_j² e^{−U_j Q²} + Σ_G P(G) g₃(Q − G; s),
+//   P(G) = (2π)³/(V N_cell) |F(G)|², F(G) = Σ_cell b_j e^{−U_j G²/2} e^{iG·r_j}.
+const A = 4, U = { Na: 0.010, Cl: 0.008 }, S_Q = 0.15;
+const comp = composition('NaCl');
+const B = { Na: comp.lengths.Na, Cl: comp.lengths.Cl };
+const reflections = [];
+for (let h = -7; h <= 7; h++) for (let k = -7; k <= 7; k++) for (let l = -7; l <= 7; l++) {
+  if ((h & 1) !== (k & 1) || (h & 1) !== (l & 1) || (h === 0 && k === 0 && l === 0)) continue;
+  const g = 2 * Math.PI / A, G2 = g * g * (h * h + k * k + l * l);
+  const F = 4 * (B.Na * Math.exp(-U.Na * G2 / 2) + (h & 1 ? -1 : 1) * B.Cl * Math.exp(-U.Cl * G2 / 2));
+  reflections.push({ G: [g * h, g * k, g * l], norm: Math.sqrt(G2), P: (2 * Math.PI) ** 3 / (A ** 3 * 8) * F * F / 100 }); // barn
+}
+const smooth = (q2) => comp.bTot2 / 100 - (B.Na ** 2 * Math.exp(-U.Na * q2) + B.Cl ** 2 * Math.exp(-U.Cl * q2)) / 2 / 100;
+
+/** The exact powder average of the model at |Q| = q: each Gaussian averaged over the sphere. */
+function powderModel(q) {
+  let sum = smooth(q * q);
+  for (const { norm, P } of reflections) {
+    const x = q * norm / (S_Q * S_Q);
+    // (1/4π)∫ g₃ dΩ = e^{−(q−G)²/2s²} (1 − e^{−2x}) / (2x) / ((2π)^{3/2} s³)
+    sum += P * Math.exp(-((q - norm) ** 2) / (2 * S_Q * S_Q)) * (1 - Math.exp(-2 * x)) / (2 * x) / ((2 * Math.PI) ** 1.5 * S_Q ** 3);
+  }
+  return sum;
+}
+
+/** The model on an HKL grid of n bins of width w per axis, centred on 0; `scale` and `background(q)` added. */
+function crystalVolume(n, w, scale = 1, background = () => 0) {
+  const g = 2 * Math.PI / A, c = (i) => (i - (n - 1) / 2) * w, volume = new Float32Array(n ** 3);
+  const value = new Float64Array(n ** 3);
+  for (let i2 = 0, p = 0; i2 < n; i2++) for (let i1 = 0; i1 < n; i1++) for (let i0 = 0; i0 < n; i0++, p++) {
+    value[p] = smooth(g * g * (c(i0) ** 2 + c(i1) ** 2 + c(i2) ** 2));
+  }
+  const reach = Math.ceil(4.5 * S_Q / (g * w)), norm3 = 1 / ((2 * Math.PI) ** 1.5 * S_Q ** 3);
+  for (const { G, P } of reflections) {
+    const centre = G.map((x) => Math.round(x / (g * w) + (n - 1) / 2));
+    for (let a = -reach; a <= reach; a++) for (let b = -reach; b <= reach; b++) for (let d = -reach; d <= reach; d++) {
+      const i = [centre[0] + a, centre[1] + b, centre[2] + d];
+      if (i.some((x) => x < 0 || x >= n)) continue;
+      const dq2 = i.reduce((s, x, k) => s + (g * c(x) - G[k]) ** 2, 0);
+      value[i[0] + n * (i[1] + n * i[2])] += P * norm3 * Math.exp(-dq2 / (2 * S_Q * S_Q));
+    }
+  }
+  for (let i2 = 0, p = 0; i2 < n; i2++) for (let i1 = 0; i1 < n; i1++) for (let i0 = 0; i0 < n; i0++, p++) {
+    const q = g * Math.sqrt(c(i0) ** 2 + c(i1) ** 2 + c(i2) ** 2);
+    volume[p] = scale * value[p] + background(q);
+  }
+  const axis = (letter) => ({
+    label: letter, frame: 'HKL', units: 'r.l.u.', basis: parseBasis(`[${[...'HKL'].map((x) => (x === letter ? x : 0))}]`),
+    edges: Float64Array.from({ length: n + 1 }, (_, i) => -n * w / 2 + i * w),
+  });
+  return { volume, shape: [n, n, n], dims: [axis('H'), axis('K'), axis('L')] };
+}
+
+const CUBIC = { a: A, b: A, c: A, alpha: 90, beta: 90, gamma: 90 };
+const chains = {};
+function reduce(scale, background, per = 24) {
+  const v = crystalVolume(10 * per + 1, 1 / per, scale, background);
+  const plan = powderPlan(v.dims, CUBIC, { bins: [0.05], qmax: 7.8 });
+  return powderAverage(v.volume, v.shape, plan, [IDENTITY_MAP], null, null);
+}
+
+/** The exact S(Q) of the model, averaged over each shell of `sq` with weight Q². */
+function exactS(sq) {
+  return sq.q.map((q, i) => {
+    const lo = q - sq.width[i] / 2, hi = q + sq.width[i] / 2;
+    let num = 0, den = 0;
+    for (let k = 0; k < 16; k++) {
+      const x = lo + (k + 0.5) * (hi - lo) / 16;
+      num += x * x * powderModel(x);
+      den += x * x;
+    }
+    return (num / den * 100 - comp.bTot2) / comp.bAvg2 + 1;
+  });
+}
+
+test('known answer: a synthetic crystal volume reduces to the exact powder S(Q) and G(r), converging with the voxel size', () => {
+  const window = { qmin: 1, qmax: 7.5 }, opts = { rmin: 0.5, rmax: 10, rstep: 0.01 };
+  const errors = [16, 24].map((per) => {
+    chains[per] ??= reduce(1, () => 0, per);
+    const sq = structureFactor(chains[per], comp, { mode: 'absolute', ...window });
+    const ex = exactS(sq);
+    // Away from Bragg peaks (the smooth self and Debye–Waller terms) the reduction is exact.
+    const flat = sq.q.map((q, i) => (q < 2.2 ? Math.abs(sq.S[i] - ex[i]) : 0));
+    assert.ok(maxAbs(flat) < 1e-3, `S(Q) below the first peak: max error ${maxAbs(flat)}`);
+    const G = transform(sq, opts);
+    const Gx = transform({ q: sq.q, width: sq.width, F: sq.q.map((q, i) => q * (ex[i] - 1)) }, opts).G;
+    return { sq, G, Gx, err: maxAbs(G.G.map((g, i) => g - Gx[i])) / maxAbs(Gx) };
+  });
+  // Voxels hold one value each, so a Bragg peak (s = 0.15 Å⁻¹) is sampled on the grid; the
+  // error falls as the voxel shrinks (about as its square: 3.3% → 1.2% of the largest G).
+  assert.ok(errors[1].err < 0.02, `G(r), 1/24 r.l.u. voxels: max error ${errors[1].err} of the largest G`);
+  assert.ok(errors[1].err < 0.6 * errors[0].err, `no convergence: ${errors[0].err} → ${errors[1].err}`);
+  // The first neighbours, Na–Cl at a/2 = 2 Å and Na–Na, Cl–Cl at a/√2, where the exact G(r)
+  // has them; with Q in 1–7.5 Å⁻¹ only, termination moves the peaks by up to 0.1 Å.
+  const { r, G } = errors[1].G, Gx = errors[1].Gx, at = (y, lo, hi) => {
+    let best = -1;
+    for (let i = 0; i < r.length; i++) if (r[i] >= lo && r[i] <= hi && (best < 0 || y[i] > y[best])) best = i;
+    return r[best];
+  };
+  for (const [d, what] of [[2, 'Na–Cl'], [A / Math.SQRT2, 'Na–Na, Cl–Cl']]) {
+    close(at(G, d - 0.3, d + 0.3), at(Gx, d - 0.3, d + 0.3), 0.011, what);
+    close(at(Gx, d - 0.3, d + 0.3), d, 0.1, `${what}, exact`);
+  }
+});
+
+test('ad hoc: a smooth background added to I(Q) is removed exactly, whatever the scale', () => {
+  chains[24] ??= reduce(1, () => 0);
+  const window = { qmin: 1, qmax: 7.5 }, o = { rmin: 0.01, rmax: 10, rstep: 0.01 };
+  const plain = structureFactor(reduce(37, () => 0), comp, { mode: 'adhoc', ...window });
+  // A background quadratic in Q is within the polynomial's degree (rpoly·Qmax/π = 2.15).
+  const raw = structureFactor(reduce(37, (q) => 3 + 0.4 * q - 0.02 * q * q), comp, { mode: 'adhoc', ...window });
+  assert.ok(raw.polynomial.degree > 2 && raw.polynomial.degree < 3);
+  const a = transform(plain, o).G, b = transform(raw, o).G.map((g) => g * raw.alpha / plain.alpha);
+  assert.ok(maxAbs(a.map((g, i) => g - b[i])) < 1e-6 * maxAbs(a), 'the background changed G(r)');
+});
+
+// Pairs at d with weights A and width σ, F(Q) = Σ (A/d) e^{−σ²Q²/2} sin(Qd), oscillating about 0
+// as a real F(Q) does at high Q; G(r) over the same window is its exact transform.
+const PAIRS = [[2, 6], [2.828, 12], [3.464, 8], [4, 6], [4.472, 24], [4.899, 24]].map(([d, n]) => ({ d, A: n / 6 }));
+const trueF = (q) => PAIRS.reduce((t, { d, A }) => t + (A / d) * Math.exp(-0.008 * q * q / 2) * Math.sin(q * d), 0);
+
+test('ad hoc (PDFgetX3): an unknown scale and a slowly varying error in S(Q) leave G(r) right above rpoly', () => {
+  const s = shells(0, 25, 0.02, (q) => q), q = s.q, n = q.length;
+  const ni = composition('Ni'), level = ni.bTot2 / 100, norm = ni.bAvg2 / 100;
+  // I = α[⟨b⟩²(S − 1) + ⟨b_tot²⟩] + B(Q), α = 37, B slowly varying.
+  const intensity = q.map((x) => 37 * (norm * trueF(x) / x + level) + 2 + 0.5 * x - 0.03 * x * x + 1e-3 * x ** 3);
+  const iq = { edges: s.edges, intensity, coverage: new Float64Array(n).fill(1) };
+  const window = { qmin: 0.5, qmax: 25 }, o = { rmin: 0.01, rmax: 10, rstep: 0.01 };
+  const sq = structureFactor(iq, ni, { mode: 'adhoc', rpoly: 0.9, ...window });
+  const out = transform(sq, o);
+  const exact = transform({ q: sq.q, width: sq.width, F: sq.q.map(trueF) }, o).G;
+  let xy = 0, xx = 0;
+  out.G.forEach((g, i) => { if (out.r[i] > 1.2) { xy += g * exact[i]; xx += g * g; } });
+  const k = xy / xx, peak = maxAbs(exact);
+  // The polynomial's own error lives below about rpoly (PDFgetX3 Eq. 9) and fades over the
+  // next Å: 2.6% of the largest G at 1.2–1.8 Å here, 1.05% at 1.8–2 Å and 0.7% beyond.
+  const err = (lo, hi) => maxAbs(out.G.map((g, i) => (out.r[i] > lo && out.r[i] <= hi ? k * g - exact[i] : 0)));
+  assert.ok(err(1.8, 10) < 0.015 * peak, `above 2 rpoly: max error ${err(1.8, 10)} of ${peak}`);
+  assert.ok(err(1.2, 1.8) < 0.03 * peak, `rpoly to 2 rpoly: max error ${err(1.2, 1.8)} of ${peak}`);
+  // The least-squares scale is only approximate: the background biases it, 12% here.
+  assert.ok(Math.abs(k - 1) < 0.15, `ad hoc scale off by ${k}`);
+});
+
+test('the density check: the slope of G(r) below the first peak against −4πρ₀', () => {
+  const r = Float64Array.from({ length: 100 }, (_, i) => 0.01 * (i + 1));
+  const check = densityCheck(r, r.map((x) => -4 * Math.PI * 0.08 * x * 0.9), 0.08, { rmin: 0.2, rmax: 0.9 });
+  close(check.ratio, 0.9, 1e-12, 'ratio');
+});
+
+function close(a, b, tol, what) {
+  assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
+}

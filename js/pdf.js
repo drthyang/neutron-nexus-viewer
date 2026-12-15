@@ -1,0 +1,207 @@
+// From I(Q), the powder average of the volume (powder.js), to the total-scattering
+// structure factor S(Q), the reduced structure function F(Q) = Q[S(Q) − 1] and the reduced
+// pair distribution function G(r) = 4πr[ρ(r) − ρ₀] = (2/π) ∫ F(Q) sin(Qr) dQ, with the
+// other real-space functions as conversions. Conventions: Peterson et al., J. Appl. Cryst.
+// 54, 317 (2021), after Keen, J. Appl. Cryst. 34, 172 (2001); the ad hoc normalization of
+// PDFgetX3 (Juhás et al., J. Appl. Cryst. 46, 560, 2013) and PDFgetN3 (J. Appl. Cryst. 51,
+// 1492, 2018).
+//
+// S(Q) from an intensity per atom I(Q) (neutrons; X-rays with f(Q) for b):
+//
+//   S(Q) = [I(Q)/α − ⟨b_tot²⟩] / ⟨b⟩² + 1.
+//
+// 'absolute': I is already in barn sr⁻¹ atom⁻¹ (α = 1). 'adhoc' (the default): a volume
+// from a single crystal has no absolute scale, and a smooth background has often been
+// subtracted, so α is fitted, I ≈ α ⟨b_tot²⟩, over the Q window, and a polynomial Q·P_n(Q)
+// is fitted to F(Q) and subtracted (PDFgetX3 Eqs. 5–10). Its degree n = r_poly Q_max,inst / π
+// confines what it removes to r < r_poly in G(r); a fractional n averages the fits of degree
+// ⌊n⌋ and ⌈n⌉ by their distance from n. The scale is then only approximate: refine a scale
+// factor when fitting a model.
+
+/** The default Q window: above the shell at the origin, up to where the coverage first drops below `minCoverage`. */
+export function qWindow({ edges, coverage, intensity }, { minCoverage = 0.5 } = {}) {
+  const n = edges.length - 1, has = (k) => Number.isFinite(intensity[k]) && coverage[k] >= minCoverage;
+  let k = 0;
+  while (k < n && (edges[k] <= 0 && edges[k + 1] > 0 ? true : !has(k))) k++;
+  if (k === n) throw new Error(`No shell above the origin has data over at least ${minCoverage * 100}% of its volume.`);
+  const qmin = edges[k];
+  while (k < n && has(k)) k++;
+  return { qmin, qmax: edges[k] };
+}
+
+/**
+ * S(Q) and F(Q) from the shells of powderAverage() (`edges`, `intensity`, `sigma`, `coverage`)
+ * for the composition `comp` (scattering.js). Options: `mode` 'adhoc' or 'absolute'; `self`
+ * 'total' (⟨b_tot²⟩, incoherent included, the default) or 'coherent' (⟨b²⟩, PDFgetN3 Eq. 5);
+ * the window `qmin`, `qmax` (default qWindow()); `qmaxinst` (default qmax) and `rpoly` (Å,
+ * default 0.9; 0 for no polynomial) of the ad hoc correction. Shells whose centre lies in the
+ * window are used.
+ */
+export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin = null, qmax = null, qmaxinst = null, rpoly = 0.9, minCoverage = 0.5 } = {}) {
+  if (mode !== 'adhoc' && mode !== 'absolute') throw new Error(`Unknown normalization "${mode}".`);
+  if (qmin == null || qmax == null) {
+    const w = qWindow(iq, { minCoverage });
+    qmin ??= w.qmin;
+    qmax ??= w.qmax;
+  }
+  if (!(qmax > qmin)) throw new Error(`Q max (${qmax}) must be above Q min (${qmin}).`);
+  const { edges, intensity } = iq, sigma = iq.sigma ?? null;
+  const keep = [];
+  for (let k = 0; k < edges.length - 1; k++) {
+    const c = (edges[k] + edges[k + 1]) / 2;
+    if (c >= qmin && c <= qmax && Number.isFinite(intensity[k])) keep.push(k);
+  }
+  if (keep.length < 3) throw new Error(`Only ${keep.length} shells with data lie between ${qmin} and ${qmax} Å⁻¹.`);
+  const n = keep.length, q = new Float64Array(n), width = new Float64Array(n), I = new Float64Array(n), dI = new Float64Array(n);
+  keep.forEach((k, i) => {
+    q[i] = (edges[k] + edges[k + 1]) / 2;
+    width[i] = edges[k + 1] - edges[k];
+    I[i] = intensity[k];
+    dI[i] = sigma ? sigma[k] : NaN;
+  });
+  // ⟨b⟩² and the self term per shell, in barn (X-rays: electrons² / 100, so the units cancel).
+  const xray = comp.radiation === 'xray', selfOf = self === 'coherent' ? 'b2Avg' : 'bTot2';
+  if (self !== 'total' && self !== 'coherent') throw new Error(`Unknown self term "${self}".`);
+  const norm = new Float64Array(n), level = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = xray ? comp.at(q[i]) : comp;
+    norm[i] = a.bAvg2 / 100;
+    level[i] = (xray ? a.b2Avg : a[selfOf]) / 100;
+  }
+  // α: the least-squares fit of α·level to I (absolute: 1).
+  let alpha = 1;
+  if (mode === 'adhoc') {
+    let num = 0, den = 0;
+    for (let i = 0; i < n; i++) { num += I[i] * level[i]; den += level[i] * level[i]; }
+    alpha = num / den;
+    if (!(alpha > 0)) throw new Error('The intensity in the Q window is not positive on average, so it cannot be scaled to S(Q).');
+  }
+  const S = new Float64Array(n), dS = new Float64Array(n), F = new Float64Array(n), dF = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    S[i] = (I[i] / alpha - level[i]) / norm[i] + 1;
+    dS[i] = dI[i] / (alpha * norm[i]);
+    F[i] = q[i] * (S[i] - 1);
+    dF[i] = q[i] * dS[i];
+  }
+  let polynomial = null;
+  if (mode === 'adhoc' && rpoly > 0) {
+    const top = qmaxinst ?? qmax, degree = rpoly * top / Math.PI;
+    const lo = Math.floor(degree), hi = Math.ceil(degree), t = degree - lo;
+    const fit = polyFit(q, F, lo, top);
+    const fit2 = hi === lo ? fit : polyFit(q, F, hi, top);
+    for (let i = 0; i < n; i++) {
+      F[i] -= (1 - t) * fit[i] + t * fit2[i];
+      S[i] = 1 + F[i] / q[i];
+    }
+    polynomial = { degree, rpoly, qmaxinst: top };
+  }
+  return {
+    q, width, S, dS, F, dF, intensity: I, alpha, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
+    coefficients: xray ? null : { bAvg2: comp.bAvg2, b2Avg: comp.b2Avg, bTot2: comp.bTot2, laue: comp.laue, laueCoherent: comp.laueCoherent },
+  };
+}
+
+/** The least-squares fit of Q·P_d(Q) to F at q (shifted Legendre basis on [0, top]; Gram–Schmidt twice). */
+function polyFit(q, F, d, top) {
+  const n = q.length, basis = [];
+  for (let k = 0; k <= d; k++) {
+    const v = new Float64Array(n);
+    for (let i = 0; i < n; i++) v[i] = q[i] * legendre(k, 2 * q[i] / top - 1);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const u of basis) {
+        let dot = 0;
+        for (let i = 0; i < n; i++) dot += u[i] * v[i];
+        for (let i = 0; i < n; i++) v[i] -= dot * u[i];
+      }
+    }
+    let len = 0;
+    for (let i = 0; i < n; i++) len += v[i] * v[i];
+    len = Math.sqrt(len);
+    if (!(len > 1e-12)) break;
+    for (let i = 0; i < n; i++) v[i] /= len;
+    basis.push(v);
+  }
+  const out = new Float64Array(n);
+  for (const u of basis) {
+    let dot = 0;
+    for (let i = 0; i < n; i++) dot += u[i] * F[i];
+    for (let i = 0; i < n; i++) out[i] += dot * u[i];
+  }
+  return out;
+}
+
+function legendre(k, x) {
+  let p0 = 1, p1 = x;
+  if (k === 0) return 1;
+  for (let m = 1; m < k; m++) [p0, p1] = [p1, ((2 * m + 1) * x * p1 - m * p0) / (m + 1)];
+  return p1;
+}
+
+/**
+ * G(r) = (2/π) Σ_k F_k M(Q_k) sin(Q_k r) ΔQ_k over the shells of `sq` (q, width, F, dF),
+ * on r = rmin, rmin + rstep, … ≤ rmax. The midpoint rule is the right one for shell
+ * averages: a shell's mean already averages F over its width, which damps G(r) by about
+ * sinc(ΔQ r / 2), as binning does. M is 1, or with `lorch` sin(πQ/Q_max)/(πQ/Q_max), Q_max
+ * the top edge of the last shell. σ_G propagates σ_F as independent (shells that share
+ * split voxels are slightly correlated).
+ */
+export function transform(sq, { rmin = 0.01, rmax = 30, rstep = 0.01, lorch = false } = {}) {
+  if (!(rstep > 0) || !(rmax >= rmin) || !(rmin >= 0)) throw new Error('Give 0 ≤ r min ≤ r max and an r step above 0.');
+  const count = Math.floor((rmax - rmin) / rstep + 1e-9) + 1;
+  if (count > 200000) throw new Error('The r grid has more than 200000 points; use a larger r step.');
+  const use = [];
+  for (let k = 0; k < sq.q.length; k++) if (Number.isFinite(sq.F[k])) use.push(k);
+  const top = use.length ? sq.q[use[use.length - 1]] + sq.width[use[use.length - 1]] / 2 : 0;
+  const c = new Float64Array(use.length), e = new Float64Array(use.length), Q = new Float64Array(use.length);
+  let errors = !!sq.dF;
+  use.forEach((k, i) => {
+    const x = Math.PI * sq.q[k] / top, m = lorch ? Math.sin(x) / x : 1;
+    Q[i] = sq.q[k];
+    c[i] = (2 / Math.PI) * sq.F[k] * m * sq.width[k];
+    e[i] = errors ? (2 / Math.PI) * sq.dF[k] * m * sq.width[k] : 0;
+    if (errors && !Number.isFinite(e[i])) errors = false;
+  });
+  const r = new Float64Array(count), G = new Float64Array(count), dG = new Float64Array(count);
+  for (let j = 0; j < count; j++) {
+    const x = rmin + j * rstep;
+    let g = 0, v = 0;
+    for (let i = 0; i < Q.length; i++) {
+      const s = Math.sin(Q[i] * x);
+      g += c[i] * s;
+      v += (e[i] * s) ** 2;
+    }
+    r[j] = x;
+    G[j] = g;
+    dG[j] = errors ? Math.sqrt(v) : NaN;
+  }
+  return { r, G, dG, qmin: use.length ? sq.q[use[0]] - sq.width[use[0]] / 2 : NaN, qmax: top, lorch };
+}
+
+/**
+ * The other real-space functions from G(r), with ρ₀ (atoms Å⁻³) and ⟨b⟩² (fm²; G_K, D and T
+ * in barn as Keen's): g = 1 + G/(4πρ₀r), G_K = ⟨b⟩²(g − 1), D = ⟨b⟩²G, T = D + 4πρ₀r⟨b⟩²,
+ * R = rG + 4πρ₀r².
+ */
+export function convert(r, G, { rho0, bAvg2 }) {
+  const n = r.length, b2 = bAvg2 / 100, k = 4 * Math.PI * rho0;
+  const g = new Float64Array(n), GK = new Float64Array(n), D = new Float64Array(n), T = new Float64Array(n), R = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    g[i] = r[i] > 0 ? G[i] / (k * r[i]) + 1 : NaN;
+    GK[i] = b2 * (g[i] - 1);
+    D[i] = b2 * G[i];
+    T[i] = b2 * (G[i] + k * r[i]);
+    R[i] = r[i] * G[i] + k * r[i] * r[i];
+  }
+  return { g, GK, D, T, R };
+}
+
+/**
+ * Below the first peak G(r) = −4πρ₀r. The slope of G through the origin over [rmin, rmax],
+ * divided by −4πρ₀: 1 for a correctly scaled G(r), whatever the ad hoc scale says.
+ */
+export function densityCheck(r, G, rho0, { rmin, rmax }) {
+  let num = 0, den = 0;
+  for (let i = 0; i < r.length; i++) if (r[i] >= rmin && r[i] <= rmax) { num += G[i] * r[i]; den += r[i] * r[i]; }
+  const slope = den > 0 ? num / den : NaN;
+  return { slope, expected: -4 * Math.PI * rho0, ratio: slope / (-4 * Math.PI * rho0), rmin, rmax };
+}
