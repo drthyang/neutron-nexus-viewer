@@ -233,3 +233,14 @@ test('the density check: the slope of G(r) below the first peak against −4πρ
 function close(a, b, tol, what) {
   assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
 }
+
+test('reducePowder: ρ₀ from the cell and the composition, and the settings it used', async () => {
+  const { reducePowder, cellVolume } = await import('../js/pdf.js');
+  close(cellVolume({ a: 4.0332, b: 4.0332, c: 5.0416, alpha: 90, beta: 90, gamma: 120 }), 71.0229, 1e-3, 'hexagonal cell volume');
+  close(cellVolume(CUBIC), 64, 1e-9, 'cubic');
+  chains[24] ??= reduce(1, () => 0);
+  const out = reducePowder(chains[24], { formula: 'NaCl', z: 4, mode: 'absolute', qmin: 1, qmax: 7.5, rmax: 10 }, CUBIC);
+  close(out.rho0, 8 / 64, 1e-12, 'ρ₀');
+  assert.equal(out.gr.r.length, 1000);
+  assert.throws(() => reducePowder(chains[24], {}, CUBIC), /composition/);
+});

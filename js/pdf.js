@@ -18,6 +18,8 @@
 // ⌊n⌋ and ⌈n⌉ by their distance from n. The scale is then only approximate: refine a scale
 // factor when fitting a model.
 
+import { composition } from './scattering.js';
+
 /** The default Q window: above the shell at the origin, up to where the coverage first drops below `minCoverage`. */
 export function qWindow({ edges, coverage, intensity }, { minCoverage = 0.5 } = {}) {
   const n = edges.length - 1, has = (k) => Number.isFinite(intensity[k]) && coverage[k] >= minCoverage;
@@ -204,4 +206,34 @@ export function densityCheck(r, G, rho0, { rmin, rmax }) {
   for (let i = 0; i < r.length; i++) if (r[i] >= rmin && r[i] <= rmax) { num += G[i] * r[i]; den += r[i] * r[i]; }
   const slope = den > 0 ? num / den : NaN;
   return { slope, expected: -4 * Math.PI * rho0, ratio: slope / (-4 * Math.PI * rho0), rmin, rmax };
+}
+
+/** The volume of a cell { a, b, c, alpha, beta, gamma } (Å, degrees) in Å³. */
+export function cellVolume({ a, b, c, alpha, beta, gamma }) {
+  const [ca, cb, cg] = [alpha, beta, gamma].map((x) => Math.cos(x * Math.PI / 180));
+  return a * b * c * Math.sqrt(Math.max(0, 1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg));
+}
+
+/**
+ * The whole reduction from I(Q) (powderAverage()'s shells) for one set of `settings`:
+ * { formula, z, radiation, rho0 (atoms Å⁻³; default from the cell), mode, self, qmin, qmax,
+ * rpoly, lorch, rmin, rmax, rstep, minCoverage }, with `lattice` the file's cell (or null).
+ * Returns { comp, rho0, sq (structureFactor()), gr (transform()), check (densityCheck() below
+ * the first peak, or null) }. Throws an Error that says what is missing.
+ */
+export function reducePowder(iq, settings, lattice) {
+  const s = { z: 1, radiation: 'neutron', mode: 'adhoc', self: 'total', rpoly: 0.9, lorch: false, rmin: 0.01, rmax: 30, rstep: 0.01, minCoverage: 0.5, ...settings };
+  if (!s.formula) throw new Error('Give the composition (a formula per formula unit, and Z) to compute S(Q).');
+  const comp = composition(s.formula, { radiation: s.radiation, z: s.z });
+  const rho0 = s.rho0 ?? (lattice ? comp.atomsPerCell / cellVolume(lattice) : null);
+  const sq = structureFactor(iq, comp, { mode: s.mode, self: s.self, qmin: s.qmin ?? null, qmax: s.qmax ?? null, rpoly: s.rpoly, minCoverage: s.minCoverage });
+  const gr = transform(sq, { rmin: s.rmin, rmax: s.rmax, rstep: s.rstep, lorch: s.lorch });
+  let check = null;
+  if (rho0 > 0) {
+    // Below the first peak: from rpoly (or 0.5 Å) to 90% of where G first turns positive.
+    const lo = Math.max(s.rpoly || 0, 0.5);
+    let first = gr.r.findIndex((r, i) => r > lo && gr.G[i] > 0);
+    if (first > 0 && gr.r[first] * 0.9 > lo + 0.1) check = densityCheck(gr.r, gr.G, rho0, { rmin: lo, rmax: 0.9 * gr.r[first] });
+  }
+  return { comp, rho0, sq, gr, check, settings: s };
 }
