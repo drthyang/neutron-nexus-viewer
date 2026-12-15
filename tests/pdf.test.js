@@ -156,8 +156,55 @@ function exactS(sq) {
   });
 }
 
-test('known answer: a synthetic crystal volume reduces to the exact powder S(Q) and G(r), converging with the voxel size', () => {
+// The rock-salt model's G(r) by a direct pair sum, its band-limited form by direct quadrature.
+function pairReference({ A, U, B, bAvg2, S_Q, qmin, qmax, r }) {
+  const dr = 0.005, rmax = 45, nr = Math.round(rmax / dr);
+  const gEnv = new Float64Array(nr + 1);
+  const shells = new Map();
+  const m = Math.ceil(2 * rmax / A);
+  // Sites on the cubic grid of a/2: Na where i+j+k is even, Cl where odd.
+  for (let i = -m; i <= m; i++) for (let j = -m; j <= m; j++) for (let k = -m; k <= m; k++) {
+    const n2 = i * i + j * j + k * k;
+    if (!n2 || n2 * (A / 2) ** 2 > rmax * rmax) continue;
+    const key = `${n2} ${(i + j + k) & 1}`;
+    shells.set(key, (shells.get(key) ?? 0) + 1);
+  }
+  const gauss = (x, s) => Math.exp(-x * x / (2 * s * s)) / (s * Math.sqrt(2 * Math.PI));
+  for (const [key, count] of shells) {
+    const [n2, odd] = key.split(' ').map(Number), d = Math.sqrt(n2) * A / 2;
+    // Origin Na (fraction ½): neighbour Na if even, Cl if odd; origin Cl likewise.
+    for (const origin of ['Na', 'Cl']) {
+      const other = odd ? (origin === 'Na' ? 'Cl' : 'Na') : origin;
+      const w = 0.5 * count * B[origin] * B[other] / bAvg2, s = Math.sqrt(U[origin] + U[other]);
+      const lo = Math.max(1, Math.floor((d - 6 * s) / dr)), hi = Math.min(nr, Math.ceil((d + 6 * s) / dr));
+      // A Gaussian-smeared shell at d: (w/d)[N(r − d) − N(r + d)] in G(r).
+      for (let p = lo; p <= hi; p++) { const x = p * dr; gEnv[p] += (w / d) * (gauss(x - d, s) - gauss(x + d, s)); }
+    }
+  }
+  // The 3-D Gaussian broadening of the Bragg peaks multiplies the pair function by e^{−s²r²/2}.
+  for (let p = 0; p <= nr; p++) gEnv[p] *= Math.exp(-S_Q * S_Q * (p * dr) ** 2 / 2);
+  // F(Q) = ∫ G sin(Qr) dr (trapezoid), then G over [qmin, qmax] = (2/π) ∫ F sin(Qr) dQ (Simpson).
+  const nq = 2 * Math.ceil((qmax - qmin) / 0.004 / 2), hq = (qmax - qmin) / nq;
+  const F = new Float64Array(nq + 1);
+  for (let a = 0; a <= nq; a++) {
+    const q = qmin + a * hq; let s = 0;
+    for (let p = 1; p < nr; p++) s += gEnv[p] * Math.sin(q * p * dr);
+    F[a] = s * dr;
+  }
+  return r.map((x) => {
+    let s = 0;
+    for (let a = 0; a <= nq; a++) s += (a === 0 || a === nq ? 1 : a % 2 ? 4 : 2) * F[a] * Math.sin((qmin + a * hq) * x);
+    return (2 / Math.PI) * s * hq / 3;
+  });
+}
+
+test('known answer: a synthetic crystal volume reduces to the exact powder S(Q), and to the G(r) of a direct pair sum', () => {
   const window = { qmin: 1, qmax: 7.5 }, opts = { rmin: 0.5, rmax: 10, rstep: 0.01 };
+  // The reference never calls transform(): the model's pairs summed in real space, times the
+  // real-space envelope of the Gaussian Bragg broadening, sine-transformed to F(Q) and back
+  // over the same window by direct quadrature.
+  const r = Array.from({ length: 951 }, (_, i) => 0.5 + 0.01 * i);
+  const ref = pairReference({ A, U, B, bAvg2: comp.bAvg2, S_Q, qmin: 1, qmax: 7.5, r });
   const errors = [16, 24].map((per) => {
     chains[per] ??= reduce(1, () => 0, per);
     const sq = structureFactor(chains[per], comp, { mode: 'absolute', ...window });
@@ -166,24 +213,20 @@ test('known answer: a synthetic crystal volume reduces to the exact powder S(Q) 
     const flat = sq.q.map((q, i) => (q < 2.2 ? Math.abs(sq.S[i] - ex[i]) : 0));
     assert.ok(maxAbs(flat) < 1e-3, `S(Q) below the first peak: max error ${maxAbs(flat)}`);
     const G = transform(sq, opts);
-    const Gx = transform({ q: sq.q, width: sq.width, F: sq.q.map((q, i) => q * (ex[i] - 1)) }, opts).G;
-    return { sq, G, Gx, err: maxAbs(G.G.map((g, i) => g - Gx[i])) / maxAbs(Gx) };
+    assert.equal(G.r.length, r.length);
+    return { G, err: maxAbs(Array.from(G.G, (g, i) => g - ref[i])) / maxAbs(ref) };
   });
-  // Voxels hold one value each, so a Bragg peak (s = 0.15 Å⁻¹) is sampled on the grid; the
-  // error falls as the voxel shrinks (about as its square: 2.9% → 0.8% of the largest G).
-  assert.ok(errors[1].err < 0.012, `G(r), 1/24 r.l.u. voxels: max error ${errors[1].err} of the largest G`);
+  // Voxels hold one value each, so a Bragg peak (s = 0.15 Å⁻¹) is sampled on the grid, and shells
+  // average F over ΔQ: the error falls as the voxel shrinks (3.3% → 1.2% of the largest G).
+  assert.ok(errors[1].err < 0.015, `G(r), 1/24 r.l.u. voxels: max error ${errors[1].err} of the largest G`);
   assert.ok(errors[1].err < 0.6 * errors[0].err, `no convergence: ${errors[0].err} → ${errors[1].err}`);
-  // The first neighbours, Na–Cl at a/2 = 2 Å and Na–Na, Cl–Cl at a/√2, where the exact G(r)
-  // has them; with Q in 1–7.5 Å⁻¹ only, termination moves the peaks by up to 0.1 Å.
-  const { r, G } = errors[1].G, Gx = errors[1].Gx, at = (y, lo, hi) => {
+  // The first neighbours, Na–Cl at a/2 = 2 Å and Na–Na, Cl–Cl at a/√2, where the reference has them.
+  const { G } = errors[1].G, at = (y, lo, hi) => {
     let best = -1;
     for (let i = 0; i < r.length; i++) if (r[i] >= lo && r[i] <= hi && (best < 0 || y[i] > y[best])) best = i;
     return r[best];
   };
-  for (const [d, what] of [[2, 'Na–Cl'], [A / Math.SQRT2, 'Na–Na, Cl–Cl']]) {
-    close(at(G, d - 0.3, d + 0.3), at(Gx, d - 0.3, d + 0.3), 0.011, what);
-    close(at(Gx, d - 0.3, d + 0.3), d, 0.1, `${what}, exact`);
-  }
+  for (const [d, what] of [[2, 'Na–Cl'], [A / Math.SQRT2, 'Na–Na, Cl–Cl']]) close(at(G, d - 0.3, d + 0.3), at(ref, d - 0.3, d + 0.3), 0.011, what);
 });
 
 test('ad hoc: a smooth background added to I(Q) is removed exactly, whatever the scale', () => {
