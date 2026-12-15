@@ -9,8 +9,10 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 - **S(Q), F(Q) and G(r)** in the I(Q) view: the powder average normalised per atom with a composition (Faber–Ziman
   weights, ⟨b⟩², ⟨b_tot²⟩ with the incoherent part, the Laue term, ρ₀ from the cell; neutrons from the NIST table,
   X-rays with Waasmaier–Kirfel form factors), scaled ad hoc as PDFgetX3/N3 do (a single-crystal volume has no absolute
-  scale) or taken as absolute, and transformed to G(r) = 4πr[ρ(r) − ρ₀] over a Q window set by the shell coverage, with
-  an optional Lorch function, σ and a density check. Saved as `.sq`, `.fq` and `.gr`. The agent tool
+  scale; optionally with a smooth α(Q) for an I(Q) that rises or falls with its Bragg peaks) or taken as absolute, and
+  transformed to G(r) = 4πr[ρ(r) − ρ₀] over a Q window set by the shell coverage, with
+  an optional Lorch function, σ and a density check; a ρ₀ unusual for a solid asks to check Z against the file's cell.
+  Saved as `.sq`, `.fq` and `.gr`. The agent tool
   `pair_distribution` gives the same, with g, G_K, D and T. Validated on a synthetic crystal volume against its exact
   S(Q) and G(r).
 - **Production tab: the colorbar can be hidden**, with a *Show colorbar* switch (on by default). The plot takes its

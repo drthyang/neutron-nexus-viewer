@@ -23,7 +23,7 @@ export const FUNCTIONS = {
  * options, and text(fn, sets, header) for a download.
  */
 export function setupTotalScattering(hooks) {
-  const ids = ['ts-formula', 'ts-z', 'ts-qmin', 'ts-qmax', 'ts-rpoly', 'ts-rmin', 'ts-rmax', 'ts-rstep', 'ts-rho0'];
+  const ids = ['ts-formula', 'ts-z', 'ts-degree', 'ts-qmin', 'ts-qmax', 'ts-rpoly', 'ts-rmin', 'ts-rmax', 'ts-rstep', 'ts-rho0'];
   const segs = ['ts-radiation', 'ts-mode', 'ts-self'];
   let cache = new WeakMap(), version = 0;
   restore();
@@ -56,7 +56,7 @@ export function setupTotalScattering(hooks) {
       formula: $('ts-formula').value.trim(), z: number('ts-z') ?? 1, radiation: $('ts-radiation').dataset.value,
       mode: $('ts-mode').dataset.value, self: $('ts-self').dataset.value, qmin: number('ts-qmin'), qmax: number('ts-qmax'),
       rpoly: number('ts-rpoly') ?? 0, rmin: number('ts-rmin') ?? 0.01, rmax: number('ts-rmax') ?? 30, rstep: number('ts-rstep') ?? 0.01,
-      rho0: number('ts-rho0'), lorch: $('ts-lorch').checked,
+      rho0: number('ts-rho0'), lorch: $('ts-lorch').checked, scaleDegree: Math.max(0, Math.round(number('ts-degree') ?? 0)),
     };
   }
   function save() {
@@ -69,7 +69,7 @@ export function setupTotalScattering(hooks) {
     if (!s) return;
     const put = (id, v) => { if (v != null) $(id).value = v; };
     put('ts-formula', s.formula); put('ts-z', s.z); put('ts-qmin', s.qmin); put('ts-qmax', s.qmax); put('ts-rpoly', s.rpoly);
-    put('ts-rmin', s.rmin); put('ts-rmax', s.rmax); put('ts-rstep', s.rstep); put('ts-rho0', s.rho0);
+    put('ts-degree', s.scaleDegree); put('ts-rmin', s.rmin); put('ts-rmax', s.rmax); put('ts-rstep', s.rstep); put('ts-rho0', s.rho0);
     $('ts-lorch').checked = !!s.lorch;
     for (const [id, v] of [['ts-radiation', s.radiation], ['ts-mode', s.mode], ['ts-self', s.self]]) {
       const b = v && $(id).querySelector(`button[data-value="${v}"]`);
@@ -135,11 +135,11 @@ export function setupTotalScattering(hooks) {
     rows.push(['⟨b⟩², ⟨b²⟩', `${fmt(c.bAvg2)}, ${fmt(c.b2Avg)} ${unit}`]);
     if (c.radiation !== 'xray') rows.push(['⟨b_tot²⟩, L', `${fmt(c.bTot2)} fm² (incoherent ${fmt(c.incoherent)}), Laue term ${fmt(c.laue)}`]);
     rows.push(['Faber–Ziman', c.weights.map(({ i, j, w }) => `W ${i}–${j} ${fmt(w)}`).join(', ')]);
-    rows.push(['ρ₀', red.rho0 ? `${fmt(red.rho0)} Å⁻³` : 'no cell: type ρ₀']);
+    rows.push(['ρ₀', red.rho0 ? `${fmt(red.rho0)} Å⁻³${red.rho0Note ? ` — ${red.rho0Note}` : ''}` : 'no cell: type ρ₀']);
     const sq = red.sq;
     rows.push(['Q window', `${fmt(sq.qmin)} to ${fmt(sq.qmax)} Å⁻¹, ${sq.q.length} shells`]);
     rows.push(['Scale', sq.mode === 'adhoc'
-      ? `ad hoc, α = ${fmt(sq.alpha)}${sq.polynomial ? `; polynomial degree ${fmt(sq.polynomial.degree, 3)} (r_poly ${fmt(sq.polynomial.rpoly)} Å)` : ''}`
+      ? `ad hoc, α = ${fmt(sq.alpha)}${sq.scaleDegree ? ` (α(Q) of degree ${sq.scaleDegree} in ln I, from ${fmt(sq.scale[0])} to ${fmt(sq.scale[sq.scale.length - 1])})` : ''}${sq.polynomial ? `; polynomial degree ${fmt(sq.polynomial.degree, 3)} (r_poly ${fmt(sq.polynomial.rpoly)} Å)` : ''}`
       : 'absolute (barn sr⁻¹ atom⁻¹)']);
     if (red.check) rows.push(['Density check', `G(r) slope / −4πρ₀ = ${fmt(red.check.ratio, 3)} over ${fmt(red.check.rmin, 3)}–${fmt(red.check.rmax, 3)} Å (1 if the scale is right)`]);
     el.innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');

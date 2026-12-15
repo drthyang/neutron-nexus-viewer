@@ -39,7 +39,7 @@ export function qWindow({ edges, coverage, intensity }, { minCoverage = 0.5 } = 
  * default 0.9; 0 for no polynomial) of the ad hoc correction. Shells whose centre lies in the
  * window are used.
  */
-export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin = null, qmax = null, qmaxinst = null, rpoly = 0.9, minCoverage = 0.5 } = {}) {
+export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin = null, qmax = null, qmaxinst = null, rpoly = 0.9, minCoverage = 0.5, scaleDegree = 0 } = {}) {
   if (mode !== 'adhoc' && mode !== 'absolute') throw new Error(`Unknown normalization "${mode}".`);
   if (qmin == null || qmax == null) {
     const w = qWindow(iq, { minCoverage });
@@ -72,16 +72,37 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
   }
   // α: the least-squares fit of α·level to I (absolute: 1).
   let alpha = 1;
+  const scale = new Float64Array(n).fill(1);
   if (mode === 'adhoc') {
     let num = 0, den = 0;
     for (let i = 0; i < n; i++) { num += I[i] * level[i]; den += level[i] * level[i]; }
     alpha = num / den;
     if (!(alpha > 0)) throw new Error('The intensity in the Q window is not positive on average, so it cannot be scaled to S(Q).');
+    scale.fill(alpha);
+    if (scaleDegree > 0) {
+      // α(Q) = exp P_k(Q), P_k of degree scaleDegree, for a slowly varying multiplicative error
+      // (normalisation, absorption, efficiency) that one α cannot take. Start from the fit of
+      // ln(I/level), then refine by Gauss–Newton on the relative residual I/(α·level) − 1, so that
+      // S(Q) − 1 averages to 0 along every polynomial of degree k (ln I alone is biased where the
+      // oscillations are large: the mean of ln(1 + x) is not 0).
+      const y = Float64Array.from(I, (x, i) => Math.log(x / level[i]));
+      if (!y.every(Number.isFinite)) throw new Error('A smooth scale needs I(Q) above 0 in every shell of the Q window.');
+      const P = polyBasisFit(q, y, scaleDegree, q[n - 1], false);
+      const rel = new Float64Array(n);
+      for (let it = 0; it < 30; it++) {
+        for (let i = 0; i < n; i++) rel[i] = I[i] / (level[i] * Math.exp(P[i])) - 1;
+        const step = polyBasisFit(q, rel, scaleDegree, q[n - 1], false);
+        let change = 0;
+        for (let i = 0; i < n; i++) { P[i] += step[i]; change = Math.max(change, Math.abs(step[i])); }
+        if (change < 1e-10) break;
+      }
+      for (let i = 0; i < n; i++) scale[i] = Math.exp(P[i]);
+    }
   }
   const S = new Float64Array(n), dS = new Float64Array(n), F = new Float64Array(n), dF = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    S[i] = (I[i] / alpha - level[i]) / norm[i] + 1;
-    dS[i] = dI[i] / (alpha * norm[i]);
+    S[i] = (I[i] / scale[i] - level[i]) / norm[i] + 1;
+    dS[i] = dI[i] / (scale[i] * norm[i]);
     F[i] = q[i] * (S[i] - 1);
     dF[i] = q[i] * dS[i];
   }
@@ -98,17 +119,22 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     polynomial = { degree, rpoly, qmaxinst: top };
   }
   return {
-    q, width, S, dS, F, dF, intensity: I, alpha, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
+    q, width, S, dS, F, dF, intensity: I, alpha, scale: mode === 'adhoc' && scaleDegree > 0 ? scale : null, scaleDegree: mode === 'adhoc' ? scaleDegree : 0, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
     coefficients: xray ? null : { bAvg2: comp.bAvg2, b2Avg: comp.b2Avg, bTot2: comp.bTot2, laue: comp.laue, laueCoherent: comp.laueCoherent },
   };
 }
 
 /** The least-squares fit of Q·P_d(Q) to F at q (shifted Legendre basis on [0, top]; Gram–Schmidt twice). */
 function polyFit(q, F, d, top) {
+  return polyBasisFit(q, F, d, top, true);
+}
+
+/** The least-squares fit of P_d(Q), times Q if `timesQ`, to y at q. */
+function polyBasisFit(q, F, d, top, timesQ) {
   const n = q.length, basis = [];
   for (let k = 0; k <= d; k++) {
     const v = new Float64Array(n);
-    for (let i = 0; i < n; i++) v[i] = q[i] * legendre(k, 2 * q[i] / top - 1);
+    for (let i = 0; i < n; i++) v[i] = (timesQ ? q[i] : 1) * legendre(k, 2 * q[i] / top - 1);
     for (let pass = 0; pass < 2; pass++) {
       for (const u of basis) {
         let dot = 0;
@@ -226,7 +252,7 @@ export function reducePowder(iq, settings, lattice) {
   if (!s.formula) throw new Error('Give the composition (a formula per formula unit, and Z) to compute S(Q).');
   const comp = composition(s.formula, { radiation: s.radiation, z: s.z });
   const rho0 = s.rho0 ?? (lattice ? comp.atomsPerCell / cellVolume(lattice) : null);
-  const sq = structureFactor(iq, comp, { mode: s.mode, self: s.self, qmin: s.qmin ?? null, qmax: s.qmax ?? null, rpoly: s.rpoly, minCoverage: s.minCoverage });
+  const sq = structureFactor(iq, comp, { mode: s.mode, self: s.self, qmin: s.qmin ?? null, qmax: s.qmax ?? null, rpoly: s.rpoly, minCoverage: s.minCoverage, scaleDegree: s.scaleDegree ?? 0 });
   const gr = transform(sq, { rmin: s.rmin, rmax: s.rmax, rstep: s.rstep, lorch: s.lorch });
   let check = null;
   if (rho0 > 0) {
@@ -235,7 +261,17 @@ export function reducePowder(iq, settings, lattice) {
     let first = gr.r.findIndex((r, i) => r > lo && gr.G[i] > 0);
     if (first > 0 && gr.r[first] * 0.9 > lo + 0.1) check = densityCheck(gr.r, gr.G, rho0, { rmin: lo, rmax: 0.9 * gr.r[first] });
   }
-  return { comp, rho0, sq, gr, check, settings: s };
+  return { comp, rho0, sq, gr, check, settings: s, rho0Note: rho0Note(rho0, lattice) };
+}
+
+/**
+ * A warning when ρ₀ is outside 0.02–0.2 atoms Å⁻³, where nearly all solids lie: most often Z
+ * does not match the file's cell, which may be a supercell of the structure's.
+ */
+export function rho0Note(rho0, lattice) {
+  if (!(rho0 > 0) || (rho0 >= 0.02 && rho0 <= 0.2)) return null;
+  const cell = lattice ? ` (a ${lattice.a.toFixed(3)}, b ${lattice.b.toFixed(3)}, c ${lattice.c.toFixed(3)} Å)` : '';
+  return `ρ₀ = ${rho0.toPrecision(3)} Å⁻³ is ${rho0 < 0.02 ? 'low' : 'high'} for a solid: check that the composition × Z is the content of the file's cell${cell}, which may be a supercell of the structure's.`;
 }
 
 const FN_TEXT = {
@@ -259,7 +295,7 @@ export function pdfHeader(red, fn) {
     `# <b>^2 = ${num(c.bAvg2)}, <b^2> = ${num(c.b2Avg)}${c.radiation === 'xray' ? ' (e^2, Q = 0)' : `, <b_tot^2> = ${num(c.bTot2)} fm^2, Laue term ${num(c.laue)}`}; self term ${c.radiation === 'xray' ? '<f(Q)^2>' : sq.self === 'coherent' ? '<b^2>' : '<b_tot^2>'}`,
     `# Faber-Ziman weights ${c.weights.map(({ i, j, w }) => `${i}-${j} ${num(w)}`).join(', ')}`,
     `# rho0 = ${red.rho0 ? num(red.rho0) : 'unknown'} atoms/A^3`,
-    `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
+    `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.scaleDegree ? `; smooth alpha(Q) = exp P_${sq.scaleDegree}(Q), from ${num(sq.scale[0])} to ${num(sq.scale[sq.scale.length - 1])}` : ''}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
     `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
     ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
   ];

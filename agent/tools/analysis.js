@@ -367,6 +367,7 @@ export const pairDistributionTool = defineTool({
     q_min: z.number().min(0).optional().describe('Q window start, Å⁻¹ (default: the first shell above the origin with coverage ≥ 0.5).'),
     q_max: z.number().positive().optional().describe('Q window end, Å⁻¹ (default: where shell coverage first drops below 0.5).'),
     rpoly: z.number().min(0).optional().describe('Ad hoc polynomial extent in Å (default 0.9; 0 for none).'),
+    scale_degree: z.number().int().min(0).max(8).optional().describe('Ad hoc only: 0 (default) one scale α as PDFgetX3; k > 0 a smooth α(Q) = exp P_k(Q) for an I(Q) that rises or falls with its Bragg peaks (a multiplicative normalisation error). Keep k small (1–3).'),
     lorch: z.boolean().optional().describe('Lorch modification function (default false).'),
     r_min: z.number().min(0).optional().describe('Default 0.01 Å.'),
     r_max: z.number().positive().optional().describe('Default 30 Å.'),
@@ -388,7 +389,7 @@ export const pairDistributionTool = defineTool({
       const iq = powderAverage(d.volume, shape, plan, d.symmetry.maps, d.mask?.bits ?? null, variance);
       red = reducePowder(iq, {
         formula: args.formula, z: args.z ?? 1, radiation: args.radiation ?? 'neutron', mode: args.scale ?? 'adhoc', self: args.self_term ?? 'total',
-        qmin: args.q_min ?? null, qmax: args.q_max ?? null, rpoly: args.rpoly ?? 0.9, lorch: args.lorch ?? false,
+        qmin: args.q_min ?? null, qmax: args.q_max ?? null, rpoly: args.rpoly ?? 0.9, lorch: args.lorch ?? false, scaleDegree: args.scale_degree ?? 0,
         rmin: args.r_min ?? 0.01, rmax: args.r_max ?? 30, rstep: args.r_step ?? 0.01, rho0: args.rho0 ?? null,
       }, lattice);
     } catch (err) {
@@ -406,8 +407,9 @@ export const pairDistributionTool = defineTool({
         ...(c.radiation === 'xray' ? { note: '⟨b⟩² and ⟨b²⟩ are ⟨f(0)⟩² and ⟨f(0)²⟩ in electrons²; S(Q) uses f(Q) per shell' } : {}),
       },
       rho0: red.rho0,
+      ...(red.rho0Note ? { rho0_note: red.rho0Note } : {}),
       q_window: { min: sq.qmin, max: sq.qmax, shells: sq.q.length },
-      scale: { mode: sq.mode, alpha: sq.alpha, ...(sq.polynomial ? { polynomial_degree: sq.polynomial.degree, rpoly: sq.polynomial.rpoly } : {}),
+      scale: { mode: sq.mode, alpha: sq.alpha, ...(sq.scaleDegree ? { smooth_alpha_degree: sq.scaleDegree, alpha_q_first_last: [sq.scale[0], sq.scale[sq.scale.length - 1]] } : {}), ...(sq.polynomial ? { polynomial_degree: sq.polynomial.degree, rpoly: sq.polynomial.rpoly } : {}),
         note: sq.mode === 'adhoc' ? 'ad hoc (PDFgetX3): approximate, refine a scale factor when fitting' : 'absolute: the volume taken as barn sr⁻¹ per atom' },
       density_check: red.check ? { ratio: red.check.ratio, r_range: [red.check.rmin, red.check.rmax] } : null,
       lorch: red.settings.lorch,

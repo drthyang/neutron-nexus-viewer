@@ -224,6 +224,34 @@ test('ad hoc (PDFgetX3): an unknown scale and a slowly varying error in S(Q) lea
   assert.ok(Math.abs(k - 1) < 0.15, `ad hoc scale off by ${k}`);
 });
 
+test('ad hoc with a smooth scale α(Q): a slowly varying multiplicative error is taken out', () => {
+  const s = shells(0, 25, 0.02, (q) => q), q = s.q, n = q.length;
+  const ni = composition('Ni'), level = ni.bTot2 / 100, norm = ni.bAvg2 / 100;
+  // I = A(Q)[⟨b⟩²(S − 1) + ⟨b_tot²⟩], A rising 20× over the window, as a normalisation error would.
+  const A = (x) => 37 * Math.exp(0.16 * x - 0.0016 * x * x);
+  const run = (a, scaleDegree) => {
+    const intensity = q.map((x) => a(x) * (norm * trueF(x) / x + level));
+    return transform(structureFactor({ edges: s.edges, intensity, coverage: new Float64Array(n).fill(1) }, ni, { mode: 'adhoc', scaleDegree, qmin: 1.2, qmax: 25 }), o);
+  };
+  // From 1.2 Å⁻¹, where this model's S(Q) is positive (below it the analytic pairs alone give S < 0).
+  const o = { rmin: 0.01, rmax: 10, rstep: 0.01 }, ref = shells(1.2, 25, 0.02, trueF);
+  const exact = transform({ q: ref.q, width: ref.width, F: ref.values }, o).G;
+  const error = (out) => {
+    let xy = 0, xx = 0;
+    out.G.forEach((g, i) => { if (out.r[i] > 1.8) { xy += g * exact[i]; xx += g * g; } });
+    const k = xy / xx;
+    return { k, err: maxAbs(out.G.map((g, i) => (out.r[i] > 1.8 ? k * g - exact[i] : 0))) / maxAbs(exact) };
+  };
+  // One α leaves the peaks wrong (they grow with A: 46% of the largest G); α(Q) of degree 2
+  // gives the same G(r) as data without the error, to 10⁻⁶.
+  assert.ok(error(run(A, 0)).err > 0.3);
+  const smooth = run(A, 2), clean = run(() => 37, 2);
+  assert.ok(maxAbs(smooth.G.map((g, i) => g - clean.G[i])) < 1e-6 * maxAbs(clean.G), 'α(Q) did not remove A(Q)');
+  // What is left is the ad hoc method's own error for this window (2.5% with one α and no A).
+  const e = error(smooth);
+  assert.ok(e.err < 0.035 && Math.abs(e.k - 1) < 0.05, `α(Q): max error ${e.err}, scale ${e.k}`);
+});
+
 test('the density check: the slope of G(r) below the first peak against −4πρ₀', () => {
   const r = Float64Array.from({ length: 100 }, (_, i) => 0.01 * (i + 1));
   const check = densityCheck(r, r.map((x) => -4 * Math.PI * 0.08 * x * 0.9), 0.08, { rmin: 0.2, rmax: 0.9 });
@@ -243,4 +271,11 @@ test('reducePowder: ρ₀ from the cell and the composition, and the settings it
   close(out.rho0, 8 / 64, 1e-12, 'ρ₀');
   assert.equal(out.gr.r.length, 1000);
   assert.throws(() => reducePowder(chains[24], {}, CUBIC), /composition/);
+});
+
+test('ρ₀ outside the range of solids gets a note about Z and the file cell', async () => {
+  const { rho0Note } = await import('../js/pdf.js');
+  assert.equal(rho0Note(0.074, CUBIC), null);
+  assert.match(rho0Note(0.0094, { a: 8.03, b: 8.02, c: 10.03 }), /low for a solid.*Z.*a 8\.030/);
+  assert.match(rho0Note(0.5, null), /high/);
 });
