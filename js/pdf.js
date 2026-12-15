@@ -13,8 +13,9 @@
 // 'absolute': I is already in barn sr⁻¹ atom⁻¹ (α = 1); for X-rays the self term is then
 // r_e²⟨f(Q)²⟩ (r_e² = 0.0794 barn), with Compton scattering already removed. 'adhoc' (the
 // default): a volume from a single crystal has no absolute scale, and a smooth background
-// has often been subtracted, so α is fitted, I ≈ α ⟨b_tot²⟩, over the Q window, and a polynomial Q·P_n(Q)
-// is fitted to F(Q) and subtracted (PDFgetX3 Eqs. 5–10). Its degree n = r_poly Q_max,inst / π
+// has often been subtracted, so α is fitted, I ≈ α ⟨b_tot²⟩, over the Q window (each shell
+// weighted by Q²ΔQ), and a polynomial Q·P_n(Q) is fitted to F(Q) and subtracted (PDFgetX3
+// Eqs. 5–10). Its degree n = r_poly Q_max,inst / π
 // confines what it removes to r < r_poly in G(r); a fractional n averages the fits of degree
 // ⌊n⌋ and ⌈n⌉ by their distance from n. The scale is then only approximate: refine a scale
 // factor when fitting a model.
@@ -75,7 +76,11 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     norm[i] = a.bAvg2 * comp.unitFm2 / 100;
     level[i] = (xray ? a.b2Avg : a[selfOf]) * comp.unitFm2 / 100;
   }
-  // α: the least-squares fit of α·level to I (absolute: 1).
+  // α: the least-squares fit of α·level to I (absolute: 1), each shell weighted by its
+  // reciprocal volume Q²ΔQ, so that each voxel counts once. With equal weights per shell, the
+  // stretch below the first Bragg peak, where S − 1 ≈ −1, pulled α low: 0.84–0.90 on a Ni crystal,
+  // and the G(r) peaks 10–18% high. Weighted by Q², the bias is set by the density sum rule
+  // ∫Q²[S(Q) − 1]dQ = −2π²ρ₀, about −6π²ρ₀/Q_max³ (under 1% for Ni to 8.7 Å⁻¹).
   // The ad hoc corrections fit coefficients that take the shape of F(Q), not only its scale:
   // the polynomial ⌈n⌉ + 1, and α(Q) of degree k its k terms beyond the constant α. Each takes
   // a degree of freedom from the signal, so at least MIN_SHELLS_PER_COEFFICIENT shells are asked
@@ -91,7 +96,11 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
   const scale = new Float64Array(n).fill(1);
   if (mode === 'adhoc') {
     let num = 0, den = 0;
-    for (let i = 0; i < n; i++) { num += I[i] * level[i]; den += level[i] * level[i]; }
+    for (let i = 0; i < n; i++) {
+      const w = q[i] * q[i] * width[i];
+      num += w * I[i] * level[i];
+      den += w * level[i] * level[i];
+    }
     alpha = num / den;
     if (!(alpha > 0)) throw new Error('The intensity in the Q window is not positive on average, so it cannot be scaled to S(Q).');
     scale.fill(alpha);

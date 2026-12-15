@@ -263,8 +263,10 @@ test('ad hoc (PDFgetX3): an unknown scale and a slowly varying error in S(Q) lea
   const err = (lo, hi) => maxAbs(out.G.map((g, i) => (out.r[i] > lo && out.r[i] <= hi ? k * g - exact[i] : 0)));
   assert.ok(err(1.8, 10) < 0.015 * peak, `above 2 rpoly: max error ${err(1.8, 10)} of ${peak}`);
   assert.ok(err(1.2, 1.8) < 0.03 * peak, `rpoly to 2 rpoly: max error ${err(1.2, 1.8)} of ${peak}`);
-  // The least-squares scale is only approximate: the background biases it, 12% here.
-  assert.ok(Math.abs(k - 1) < 0.15, `ad hoc scale off by ${k}`);
+  // The least-squares scale is only approximate: the background biases it, 15% here (12% with
+  // equal weights per shell; the Q²ΔQ weights give its cubic rise at high Q more weight). Without
+  // the background α is exact to 10⁻⁴ (0.8% off with equal weights).
+  assert.ok(Math.abs(k - 1) < 0.16, `ad hoc scale off by ${k}`);
 });
 
 test('ad hoc with a smooth scale α(Q): a slowly varying multiplicative error is taken out', () => {
@@ -460,4 +462,44 @@ test('shells without data inside the Q window are named in a note: they count as
   assert.deepEqual(red.sq.gaps.map(([lo, hi, k]) => [Number(lo.toFixed(2)), Number(hi.toFixed(2)), k]), [[2, 2.2, 2], [3.5, 3.6, 1]]);
   assert.match(red.sq.gapNote, /3 shells.*2\.00–2\.20.*3\.50–3\.60.*F\(Q\) = 0/);
   assert.ok(pdfHeader(red, 'gr').some((l) => /^# note: .*2\.00–2\.20/.test(l)), 'the file header names the gap');
+});
+
+test('ad hoc α is not biased by the Bragg-free stretch below the first peak (fcc Ni crystal)', () => {
+  // Review of #20 (for the owner, 7a): fitted with equal weight per shell, α came out 0.84–0.90 on a
+  // Ni crystal (true 1), because S − 1 ≈ −1 from 0 to the first peak at 3.09 Å⁻¹, and the G(r)
+  // peaks 10–18% high. Weighted by the shells' reciprocal volume (Q²ΔQ, each voxel once), the
+  // bias is set by the density sum rule ∫Q²[S − 1]dQ = −2π²ρ₀, under 1% here.
+  const a = 3.524, U = 0.005, s = 0.15, per = 16, n = 10 * per + 1, w = 1 / per, g = 2 * Math.PI / a;
+  const ni = composition('Ni'), b = ni.lengths.Ni, c = (i) => (i - (n - 1) / 2) * w;
+  const value = new Float32Array(n ** 3);
+  for (let i2 = 0, p = 0; i2 < n; i2++) for (let i1 = 0; i1 < n; i1++) for (let i0 = 0; i0 < n; i0++, p++) {
+    value[p] = (ni.bTot2 - b * b * Math.exp(-U * g * g * (c(i0) ** 2 + c(i1) ** 2 + c(i2) ** 2))) / 100;
+  }
+  // fcc: h, k, l all even or all odd, F = 4b e^{−UG²/2}; P(G) = (2π)³/(a³·4) |F|².
+  const reach = Math.ceil(4.5 * s / (g * w)), norm3 = 1 / ((2 * Math.PI) ** 1.5 * s ** 3);
+  for (let h = -9; h <= 9; h++) for (let k = -9; k <= 9; k++) for (let l = -9; l <= 9; l++) {
+    if ((h & 1) !== (k & 1) || (h & 1) !== (l & 1) || (!h && !k && !l)) continue;
+    const G = [h, k, l].map((x) => g * x), G2 = G.reduce((t, x) => t + x * x, 0);
+    const P = (2 * Math.PI) ** 3 / (a ** 3 * 4) * (4 * b * Math.exp(-U * G2 / 2)) ** 2 / 100;
+    const centre = [h, k, l].map((x) => Math.round(x * per + (n - 1) / 2));
+    for (let x = -reach; x <= reach; x++) for (let y = -reach; y <= reach; y++) for (let z = -reach; z <= reach; z++) {
+      const i = [centre[0] + x, centre[1] + y, centre[2] + z];
+      if (i.some((v) => v < 0 || v >= n)) continue;
+      const dq2 = i.reduce((t, v, m) => t + (g * c(v) - G[m]) ** 2, 0);
+      value[i[0] + n * (i[1] + n * i[2])] += P * norm3 * Math.exp(-dq2 / (2 * s * s));
+    }
+  }
+  const axis = (letter) => ({ label: letter, frame: 'HKL', units: 'r.l.u.', basis: parseBasis(`[${[...'HKL'].map((x) => (x === letter ? x : 0))}]`),
+    edges: Float64Array.from({ length: n + 1 }, (_, i) => -n * w / 2 + i * w) });
+  const cell = { a, b: a, c: a, alpha: 90, beta: 90, gamma: 90 };
+  const iq = powderAverage(value, [n, n, n], powderPlan([axis('H'), axis('K'), axis('L')], cell, { bins: [0.05], qmax: 5 * g * 0.98 }), [IDENTITY_MAP], null, null);
+  const o = { rmin: 0.5, rmax: 10, rstep: 0.01 };
+  for (const qmin of [qWindow(iq).qmin, 0.5, 1]) {
+    const window = { qmin, qmax: qWindow(iq).qmax };
+    const peak = maxAbs(transform(structureFactor(iq, ni, { mode: 'absolute', rpoly: 0, ...window }), o).G);
+    const ad = structureFactor(iq, ni, { mode: 'adhoc', ...window });
+    assert.ok(Math.abs(ad.alpha - 1) < 0.01, `window from ${qmin}: α ${ad.alpha}`);
+    const ratio = maxAbs(transform(ad, o).G) / peak;
+    assert.ok(Math.abs(ratio - 1) < 0.04, `window from ${qmin}: largest G ${ratio} of the absolute one`);
+  }
 });
