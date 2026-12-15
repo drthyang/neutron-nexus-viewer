@@ -6,6 +6,13 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 
 ### Added
 
+- **S(Q), F(Q) and G(r)** in the I(Q) view: the powder average normalised per atom with a composition (Faber–Ziman
+  weights, ⟨b⟩², ⟨b_tot²⟩ with the incoherent part, the Laue term, ρ₀ from the cell; neutrons from the NIST table,
+  X-rays with Waasmaier–Kirfel form factors), scaled ad hoc as PDFgetX3/N3 do (a single-crystal volume has no absolute
+  scale) or taken as absolute, and transformed to G(r) = 4πr[ρ(r) − ρ₀] over a Q window set by the shell coverage, with
+  an optional Lorch function, σ and a density check. Saved as `.sq`, `.fq` and `.gr`. The agent tool
+  `pair_distribution` gives the same, with g, G_K, D and T. Validated on a synthetic crystal volume against its exact
+  S(Q) and G(r).
 - **Production tab: the colorbar can be hidden**, with a *Show colorbar* switch (on by default). The plot takes its
   room in the preview, SVG, PNG and PDF; the position and label are kept for when it is shown again.
 - **Production tab: MOTIF's 26 fonts**, or any other by name; one that is not installed is marked. The PDF embeds the
@@ -19,6 +26,7 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
 
 ### Changed
 
+- **Tall popovers scroll** within the room below their button instead of running off the window.
 - **Production tab: what it opens with.** No journal and a default style: 9 pt tick labels, 10 pt titles, 0.5 pt lines,
   ticks in on the bottom, top and left. It was Nature's single column, 7 pt text and outward ticks on the bottom and
   left. The width is still 89 mm, and a journal still sets its own text size.
