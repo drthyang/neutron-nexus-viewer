@@ -11,7 +11,9 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
   X-rays with Waasmaier–Kirfel form factors), scaled ad hoc as PDFgetX3/N3 do (a single-crystal volume has no absolute
   scale; optionally with a smooth α(Q) for an I(Q) that rises or falls with its Bragg peaks) or taken as absolute, and
   transformed to G(r) = 4πr[ρ(r) − ρ₀] over a Q window set by the shell coverage, with
-  an optional Lorch function, σ and a density check; a ρ₀ unusual for a solid asks to check Z against the file's cell.
+  an optional Lorch function, σ and a density check; a ρ₀ unusual for a solid asks to check Z against the file's cell. A **hot-voxel guard** warns (in the I(Q) view's caption,
+  the options, the files and the agent tool) when a few voxels, typically at the coverage edge, carry the shell means
+  and look like powder rings, and suggests the mask's edge erosion and outlier cut.
   Saved as `.sq`, `.fq` and `.gr`. The agent tool
   `pair_distribution` gives the same, with g, G_K, D and T. Validated on a synthetic crystal volume against its exact
   S(Q) and G(r).

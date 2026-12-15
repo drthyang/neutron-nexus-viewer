@@ -119,6 +119,7 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     polynomial = { degree, rpoly, qmaxinst: top };
   }
   return {
+    spikes: spikeCheck(iq, keep, q),
     q, width, S, dS, F, dF, intensity: I, alpha, scale: mode === 'adhoc' && scaleDegree > 0 ? scale : null, scaleDegree: mode === 'adhoc' ? scaleDegree : 0, mode, self, qmin, qmax, polynomial, radiation: comp.radiation,
     coefficients: xray ? null : { bAvg2: comp.bAvg2, b2Avg: comp.b2Avg, bTot2: comp.bTot2, laue: comp.laue, laueCoherent: comp.laueCoherent },
   };
@@ -297,6 +298,7 @@ export function pdfHeader(red, fn) {
     `# rho0 = ${red.rho0 ? num(red.rho0) : 'unknown'} atoms/A^3`,
     `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.scaleDegree ? `; smooth alpha(Q) = exp P_${sq.scaleDegree}(Q), from ${num(sq.scale[0])} to ${num(sq.scale[sq.scale.length - 1])}` : ''}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
     `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
+    ...(sq.spikes?.warning ? [`# WARNING: ${sq.spikes.warning} (median single-voxel share ${num(sq.spikes.medianShare)})`] : []),
     ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
   ];
 }
@@ -317,4 +319,53 @@ export function pdfColumns(red, fn) {
   if (fn === 'D') return { x: gr.r, y: c.D, dy: scale(() => b2), names: ['r', 'D', 'dD'] };
   if (fn === 'T') return { x: gr.r, y: c.T, dy: scale(() => b2), names: ['r', 'T', 'dT'] };
   throw new Error(`Unknown function "${fn}".`);
+}
+
+// The spike guard. A shell mean is a volume-weighted mean, so one voxel far above the others
+// (a reduction's normalisation blown up where the coverage ends) can carry most of a shell and
+// look like a powder ring. powderAverage() reports, per shell, the largest part of its sum that
+// one voxel gives (`top`). Measured with 0.02 Å⁻¹ shells, the median of that share over a Q
+// window was 0.003–0.018 in clean volumes (synthetic, the examples, and a TOPAZ volume with its
+// coverage edge and symmetry outliers masked), and 0.10–0.12 in two TOPAZ volumes without the
+// mask, where 0.006% of the voxels carried 45% of the summed intensity. The warning is set
+// between them, at 0.04.
+export const SPIKE_MEDIAN_SHARE = 0.04;
+// Shells where one voxel gives more than a quarter of the sum are listed: in the masked
+// volumes none, after the edge mask alone a few (single interior spikes the outlier cut removes).
+export const SPIKE_SHELL_SHARE = 0.25;
+
+/** The spike guard over the shells `keep` of `iq` (centres `q`): { medianShare, shells, warning }. */
+export function spikeCheck(iq, keep, q) {
+  if (!iq.top) return { medianShare: NaN, shells: [], warning: null };
+  const shares = [], shells = [];
+  keep.forEach((k, i) => {
+    const t = iq.top[k];
+    if (!Number.isFinite(t)) return;
+    shares.push(t);
+    if (t > SPIKE_SHELL_SHARE) shells.push([q[i], t]);
+  });
+  shares.sort((a, b) => a - b);
+  const medianShare = shares.length ? shares[shares.length >> 1] : NaN;
+  const warning = medianShare > SPIKE_MEDIAN_SHARE
+    ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. Mask the coverage-edge voxels and the symmetry outliers (the mask's edge erosion 1–2 and outlier cut, build_mask edge_radius and outlier_k) before S(Q).`
+    : shells.length
+      ? `In ${shells.length} shell${shells.length === 1 ? '' : 's'} (|Q| ${shells.slice(0, 6).map(([x]) => x.toFixed(2)).join(', ')}${shells.length > 6 ? ' …' : ''} Å⁻¹) one voxel gives over a quarter of the intensity: a sharp Bragg peak, or a hot voxel the mask's outlier cut would remove.`
+      : null;
+  return { medianShare, shells, warning };
+}
+
+/** The spike guard on I(Q) alone (no composition needed), over its default Q window (qWindow()). */
+export function iqSpikes(iq) {
+  let w;
+  try {
+    w = qWindow(iq);
+  } catch {
+    return { medianShare: NaN, shells: [], warning: null };
+  }
+  const keep = [], q = [];
+  for (let k = 0; k < iq.edges.length - 1; k++) {
+    const c = (iq.edges[k] + iq.edges[k + 1]) / 2;
+    if (c >= w.qmin && c <= w.qmax) { keep.push(k); q.push(c); }
+  }
+  return spikeCheck(iq, keep, q);
 }

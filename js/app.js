@@ -12,6 +12,7 @@ import { cartesianBasis, isDirect, nominalCell, planeGeometry, reciprocalMetric 
 import { parseBins, powderPlan, qExtent } from './powder.js';
 import { setupReindex } from './reindex-ui.js';
 import { FUNCTIONS, setupTotalScattering } from './pdf-ui.js';
+import { iqSpikes, SPIKE_MEDIAN_SHARE } from './pdf.js';
 import { setupRigaku } from './rigaku-ui.js';
 import { setupUBRefine } from './ub-refine-ui.js';
 import { IDENTITY_MAP } from './slab.js';
@@ -2886,6 +2887,12 @@ function showPowder() {
   statusEl.textContent = `${sets.length > 1 ? `${listText(sets.map(([k]) => k))}: ` : ''}${facts.join(' · ')}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`;
   powder.caption.textContent = `${A.split > 1 ? `${A.split}³ split` : 'centres'}${A.order > 1 ? ` · ${A.symmetry}` : ''}${A.masked ? ' · masked' : ''}${A.errors ? ' · ±σ' : ''}`;
   powder.caption.title = `${facts.join('\n')}\nVoxels split into ${A.split}³ sub-cells · ${sets.map(([k, l]) => `${sets.length > 1 ? `${k} ` : ''}${l.data.seconds.toFixed(1)} s`).join(', ')}`;
+  // The spike guard (pdf.js): a few hot voxels that carry the shell means.
+  const spikes = iqSpikes(A);
+  if (spikes.warning && spikes.medianShare > SPIKE_MEDIAN_SHARE) {
+    powder.caption.textContent += ' · ⚠ hot voxels';
+    powder.caption.title = `${spikes.warning}\n\n${powder.caption.title}`;
+  }
 }
 
 /** Show the I(Q) view: in the fourth place, or as the single view. */

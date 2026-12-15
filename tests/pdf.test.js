@@ -279,3 +279,24 @@ test('ρ₀ outside the range of solids gets a note about Z and the file cell', 
   assert.match(rho0Note(0.0094, { a: 8.03, b: 8.02, c: 10.03 }), /low for a solid.*Z.*a 8\.030/);
   assert.match(rho0Note(0.5, null), /high/);
 });
+
+test('the spike guard: isolated hot voxels that dominate the shell means are flagged, clean data are not', () => {
+  chains[24] ??= reduce(1, () => 0);
+  const window = { qmin: 1, qmax: 7.5 };
+  const clean = structureFactor(chains[24], comp, { mode: 'adhoc', ...window });
+  assert.ok(clean.spikes.medianShare < 0.04, `clean: ${clean.spikes.medianShare}`);
+  assert.equal(clean.spikes.warning, null);
+  // Plant one isolated voxel 10⁵ times the median in every other shell, as a reduction's
+  // normalisation leaves at the edge of the measured region.
+  const v = crystalVolume(241, 1 / 24), plan = powderPlan(v.dims, CUBIC, { bins: [0.05], qmax: 7.8 });
+  const g = 2 * Math.PI / A, n = 241, c = (i) => (i - 120) / 24;
+  for (let k = 0; k < 160; k += 2) {
+    const q = 1 + 0.05 * k / 2 + 0.025, h = Math.round(q / g * 24) ; // a voxel on the H axis near |Q| = q
+    const i0 = 120 + h, flat = i0 + n * (120 + 3 + n * (120 + 5));
+    if (i0 < n && Math.abs(g * Math.hypot(c(i0), c(123), c(125)) - q) < 0.1) v.volume[flat] = 1e5;
+  }
+  const spiky = structureFactor(powderAverage(v.volume, v.shape, plan, [IDENTITY_MAP], null, null), comp, { mode: 'adhoc', ...window });
+  assert.ok(spiky.spikes.medianShare > 0.04, `spiky: ${spiky.spikes.medianShare}`);
+  assert.match(spiky.spikes.warning, /coverage-edge/);
+  assert.ok(spiky.spikes.shells.length > 10 && spiky.spikes.shells.every(([q, s]) => q >= 1 && q <= 7.5 && s > 0.25));
+});

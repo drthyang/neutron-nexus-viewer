@@ -48,7 +48,7 @@ that combine them.
 | `slice_volume` | A slice by the axis held fixed: statistics, Auto color range, a PNG in true geometry; values as `.npy`, `.csv` or `.png`. | Slice views |
 | `line_cut` | A 1-D profile along any line, averaged over a rod, with σ; `.csv` or the viewer's text format. | Cut mode |
 | `powder_average` | I(\|Q\|) with σ and shell coverage; `.csv` or the viewer's text format. | I(Q) |
-| `pair_distribution` | S(Q), F(Q) = Q[S(Q) − 1] and G(r) = 4πr[ρ(r) − ρ₀] from a composition, with the coefficients used (⟨b⟩², ⟨b_tot²⟩, Laue term, Faber–Ziman weights, ρ₀), the Q window, the ad hoc scale and a density check; writes `.sq`, `.fq`, `.gr` or g, G_K, D, T. | I(Q) view → S(Q), F(Q), G(r) |
+| `pair_distribution` | S(Q), F(Q) = Q[S(Q) − 1] and G(r) = 4πr[ρ(r) − ρ₀] from a composition, with the coefficients used (⟨b⟩², ⟨b_tot²⟩, Laue term, Faber–Ziman weights, ρ₀), the Q window, the ad hoc scale, a hot-voxel guard (`voxel_spikes`) and a density check; writes `.sq`, `.fq`, `.gr` or g, G_K, D, T. | I(Q) view → S(Q), F(Q), G(r) |
 | `read_points` | Values at points, with box statistics; takes NEXPLAN `bragg_positions` files and summarises by class (present, systematic absence, satellite, …). | Hover readout |
 | `export_nebula3d` | The masked, symmetrized volume, with σ, as a NEBULA3D input file. | Export → Open in NEBULA3D |
 | `close_volume` | Frees a volume's memory. | — |

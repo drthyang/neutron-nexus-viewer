@@ -374,3 +374,11 @@ test('every tool has a JSON Schema and is documented in docs/AGENT.md', () => {
     assert.ok(docs.includes(`\`${d.name}\``), `${d.name} is missing from docs/AGENT.md`);
   }
 });
+
+test('pair_distribution reports the voxel-spike guard', async () => {
+  const ws = new Workspace();
+  await call(ws, 'open_volume', { path: fixture('mdhisto_small.nxs'), id: 'v' });
+  const r = await call(ws, 'pair_distribution', { volume_id: 'v', formula: 'Ni', bins: '0.05', r_max: 5 });
+  assert.ok(Number.isFinite(r.voxel_spikes.median_single_voxel_share));
+  assert.equal(r.voxel_spikes.threshold, 0.04);
+});
