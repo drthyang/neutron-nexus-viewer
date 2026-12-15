@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { parseBasis } from '../js/nexus.js';
-import { convert, densityCheck, qWindow, structureFactor, transform } from '../js/pdf.js';
+import { convert, densityCheck, qWindow, spikeCheck, structureFactor, transform } from '../js/pdf.js';
 import { powderAverage, powderPlan } from '../js/powder.js';
 import { composition } from '../js/scattering.js';
 import { IDENTITY_MAP } from '../js/slab.js';
@@ -342,6 +342,10 @@ test('the spike guard: isolated hot voxels that dominate the shell means are fla
   assert.ok(spiky.spikes.medianShare > 0.04, `spiky: ${spiky.spikes.medianShare}`);
   assert.match(spiky.spikes.warning, /coverage-edge/);
   assert.ok(spiky.spikes.shells.length > 10 && spiky.spikes.shells.every(([q, s]) => q >= 1 && q <= 7.5 && s > 0.25));
+  // A single shell dominated by one voxel is a note, not a warning: a sharp Bragg peak can do that.
+  const one = spikeCheck({ top: Float64Array.of(0.01, 0.6, 0.01) }, [0, 1, 2], [1, 2.49, 3]);
+  assert.equal(one.warning, null);
+  assert.match(one.note, /1 shell \(\|Q\| 2\.49/);
 });
 
 test('missing shells keep their Q in the plotted curve and the files, and datasets align by Q', async () => {

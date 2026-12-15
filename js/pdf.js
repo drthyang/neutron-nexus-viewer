@@ -315,6 +315,7 @@ export function pdfHeader(red, fn) {
     `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.scaleDegree ? `; smooth alpha(Q) = exp P_${sq.scaleDegree}(Q), from ${num(sq.scale[0])} to ${num(sq.scale[sq.scale.length - 1])}` : ''}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
     `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
     ...(sq.spikes?.warning ? [`# WARNING: ${sq.spikes.warning} (median single-voxel share ${num(sq.spikes.medianShare)})`] : []),
+    ...(sq.spikes?.note ? [`# note: ${sq.spikes.note}`] : []),
     ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
   ];
 }
@@ -352,7 +353,7 @@ export const SPIKE_SHELL_SHARE = 0.25;
 
 /** The spike guard over the shells `keep` of `iq` (centres `q`): { medianShare, shells, warning }. */
 export function spikeCheck(iq, keep, q) {
-  if (!iq.top) return { medianShare: NaN, shells: [], warning: null };
+  if (!iq.top) return { medianShare: NaN, shells: [], warning: null, note: null };
   const shares = [], shells = [];
   keep.forEach((k, i) => {
     const t = iq.top[k];
@@ -364,10 +365,13 @@ export function spikeCheck(iq, keep, q) {
   const h = shares.length >> 1, medianShare = !shares.length ? NaN : shares.length % 2 ? shares[h] : (shares[h - 1] + shares[h]) / 2;
   const warning = medianShare > SPIKE_MEDIAN_SHARE
     ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. Mask the coverage-edge voxels and the symmetry outliers (the mask's edge erosion 1–2 and outlier cut, build_mask edge_radius and outlier_k) before S(Q).`
-    : shells.length
-      ? `In ${shells.length} shell${shells.length === 1 ? '' : 's'} (|Q| ${shells.slice(0, 6).map(([x]) => x.toFixed(2)).join(', ')}${shells.length > 6 ? ' …' : ''} Å⁻¹) one voxel gives over a quarter of the intensity: a sharp Bragg peak, or a hot voxel the mask's outlier cut would remove.`
-      : null;
-  return { medianShare, shells, warning };
+    : null;
+  // Not a warning: a sharp Bragg peak of low multiplicity, such as 00l on a 6-fold axis, can
+  // fill most of a narrow shell. Listed so that a remaining hot voxel can be told apart.
+  const note = shells.length
+    ? `In ${shells.length} shell${shells.length === 1 ? '' : 's'} (|Q| ${shells.slice(0, 6).map(([x]) => x.toFixed(2)).join(', ')}${shells.length > 6 ? ' …' : ''} Å⁻¹) one voxel gives over a quarter of the intensity: a sharp Bragg peak, or a hot voxel the mask's outlier cut would remove.`
+    : null;
+  return { medianShare, shells, warning, note };
 }
 
 /** The spike guard on I(Q) alone (no composition needed), over its default Q window (qWindow()). */
@@ -376,7 +380,7 @@ export function iqSpikes(iq) {
   try {
     w = qWindow(iq);
   } catch {
-    return { medianShare: NaN, shells: [], warning: null };
+    return { medianShare: NaN, shells: [], warning: null, note: null };
   }
   const keep = [], q = [];
   for (let k = 0; k < iq.edges.length - 1; k++) {
