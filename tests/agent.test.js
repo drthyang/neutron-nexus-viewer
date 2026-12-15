@@ -223,6 +223,9 @@ test('pair_distribution gives S(Q), F(Q) and G(r) with the coefficients it used'
   assert.equal(r.scale.mode, 'adhoc');
   assert.ok(r.q_window.max > r.q_window.min);
   assert.ok(r.g_r.length > 10 && r.g_r.length <= 400);
+  // Review of #20 (P3): G(r) was returned as `g`, the name of g(r) = 1 + G/(4πρ₀r).
+  assert.deepEqual(Object.keys(r.g_r[0]), ['r', 'G', 'sigma']);
+  assert.deepEqual(Object.keys(r.s_q[0]), ['q', 's', 'f', 'sigma_s']);
   assert.ok(r.s_q.every((p) => Number.isFinite(p.q)));
   const text = readFileSync(r.written.path, 'utf8');
   assert.match(text, /^# Written by NeXus Viewer agent tools/);

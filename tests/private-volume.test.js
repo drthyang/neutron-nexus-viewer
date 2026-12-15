@@ -26,7 +26,7 @@ test('a local volume reduces to S(Q) and G(r) with consistent coefficients', { s
   assert.ok(Math.abs(r.composition.faber_ziman.reduce((s, w) => s + w.weight, 0) - 1) < 1e-12);
   assert.equal(r.rho0_note, undefined, `ρ₀ ${r.rho0}: ${r.rho0_note}`);
   assert.ok(r.q_window.max > r.q_window.min + 5, 'a Q window of at least 5 Å⁻¹');
-  assert.ok(r.s_q.every((p) => Number.isFinite(p.s)) && r.g_r.every((p) => Number.isFinite(p.g)));
+  assert.ok(r.s_q.every((p) => Number.isFinite(p.s)) && r.g_r.every((p) => Number.isFinite(p.G)));
   if (process.env.NEXUS_PRIVATE_EXPECT_SPIKES === '1') assert.ok(r.voxel_spikes.warning, 'the unmasked volume should warn of hot voxels');
   await call('build_mask', { volume_id: 'v', edge_radius: 1, outlier_k: 5 });
   const masked = await call('pair_distribution', { volume_id: 'v', formula: process.env.NEXUS_PRIVATE_FORMULA, z: Number(process.env.NEXUS_PRIVATE_Z ?? 1), bins: '0.02', limit: 100 });
