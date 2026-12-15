@@ -414,3 +414,17 @@ test('the spike guard warns of one isolated hot voxel, and not of a sharp Bragg 
   assert.equal(t.warning, null);
   assert.match(t.note ?? '', /5\.25/);
 });
+
+test('absolute scale: an ideal gas, I = the self term in barn sr⁻¹ atom⁻¹, gives S(Q) = 1 for neutrons and X-rays', async () => {
+  // Review of #20 (P1): X-rays gave S = 10.1 for I = r_e²⟨f(Q)²⟩. Classical electron radius
+  // r_e = 2.8179403262 fm (CODATA 2018): r_e² = 0.0794 barn.
+  const { xrayFormFactor } = await import('../js/scattering.js');
+  const re2 = 2.8179403262 ** 2 / 100, s = shells(0.5, 20, 0.05, (q) => q), n = s.q.length;
+  const flat = (comp, perShell) => structureFactor({ edges: s.edges, intensity: s.q.map(perShell), coverage: new Float64Array(n).fill(1) }, comp, { mode: 'absolute', qmin: 0.5, qmax: 20 });
+  const nio = composition('NiO', { radiation: 'xray' });
+  const x = flat(nio, (q) => re2 * (xrayFormFactor('Ni', q) ** 2 + xrayFormFactor('O', q) ** 2) / 2);
+  assert.ok(maxAbs(x.S.map((v) => v - 1)) < 1e-9, `X-ray S − 1 up to ${maxAbs(x.S.map((v) => v - 1))}`);
+  const nn = composition('NiO');
+  const y = flat(nn, () => nn.bTot2 / 100);
+  assert.ok(maxAbs(y.S.map((v) => v - 1)) < 1e-12, 'neutron');
+});

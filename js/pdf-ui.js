@@ -114,7 +114,7 @@ export function setupTotalScattering(hooks) {
     rows.push(['Q window', `${fmt(sq.qmin)} to ${fmt(sq.qmax)} Å⁻¹, ${sq.q.length} shells`]);
     rows.push(['Scale', sq.mode === 'adhoc'
       ? `ad hoc, α = ${fmt(sq.alpha)}${sq.scaleDegree ? ` (α(Q) of degree ${sq.scaleDegree} in ln I, from ${fmt(sq.scale[0])} to ${fmt(sq.scale[sq.scale.length - 1])})` : ''}${sq.polynomial ? `; polynomial degree ${fmt(sq.polynomial.degree, 3)} (r_poly ${fmt(sq.polynomial.rpoly)} Å)` : ''}`
-      : 'absolute (barn sr⁻¹ atom⁻¹)']);
+      : `absolute (barn sr⁻¹ atom⁻¹${c.radiation === 'xray' ? '; X-rays r_e²f², Compton removed' : ''})`]);
     if (sq.spikes?.warning) rows.push(['⚠ Hot voxels', sq.spikes.warning]);
     else if (sq.spikes?.note) rows.push(['Single-voxel shells', sq.spikes.note]);
     if (red.check) rows.push(['Density check', `G(r) slope / −4πρ₀ = ${fmt(red.check.ratio, 3)} over ${fmt(red.check.rmin, 3)}–${fmt(red.check.rmax, 3)} Å (1 if the scale is right)`]);

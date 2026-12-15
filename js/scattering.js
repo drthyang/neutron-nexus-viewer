@@ -8,10 +8,14 @@
 //   W_ij = (2 − δ_ij) c_i c_j Re(b_i b_j*) / ⟨b⟩²  (i ≤ j, Σ W_ij = 1),
 //
 // with c_i the atomic fractions. Lengths are in fm (1 barn = 100 fm²). For X-rays b_i is
-// f_i(Q): the averages depend on Q (at()), and the real-space weights use f_i(0) ≈ Z.
+// f_i(Q) in electrons: the averages depend on Q (at()), the real-space weights use f_i(0) ≈ Z,
+// and one electron scatters r_e f, so electrons² × r_e² (7.94 fm² = 0.0794 barn) is fm².
 
 import { NEUTRON } from './neutron-data.js';
 import { WAASMAIER_KIRFEL } from './xray-data.js';
+
+/** The classical electron radius in fm (CODATA 2018). */
+export const ELECTRON_RADIUS = 2.8179403262;
 
 const ELEMENT = /([A-Z][a-z]?)(\d*\.?\d*)/g;
 
@@ -52,8 +56,9 @@ export function xrayFormFactor(element, q) {
  * Returns the fractions, the atoms per cell, and the averages: bAvg (Re⟨b⟩), bAvg2
  * (|⟨b⟩|²), b2Avg (⟨|b|²⟩), bTot2 (⟨b_tot²⟩), incoherent (Σ c σ_inc/4π), laue
  * ((⟨b_tot²⟩ − ⟨b⟩²)/⟨b⟩²), laueCoherent ((⟨b²⟩ − ⟨b⟩²)/⟨b⟩²) and the Faber–Ziman `weights`
- * [{ i, j, w }], all in fm² (X-rays: in electrons², at Q = 0). For X-rays, at(q) gives
- * bAvg2 = ⟨f(q)⟩² and b2Avg = ⟨f(q)²⟩.
+ * [{ i, j, w }], all in fm² (X-rays: in electrons², at Q = 0). `unitFm2` is the fm² per unit
+ * of these averages: 1 for neutrons, r_e² for X-rays. For X-rays, at(q) gives bAvg2 = ⟨f(q)⟩²
+ * and b2Avg = ⟨f(q)²⟩.
  */
 export function composition(formula, { radiation = 'neutron', z = 1, lengths = {} } = {}) {
   if (!(z > 0)) throw new Error('The number of formula units per cell must be above 0.');
@@ -87,7 +92,7 @@ export function composition(formula, { radiation = 'neutron', z = 1, lengths = {
     weights.push({ i, j, w: (i === j ? 1 : 2) * fractions[i] * fractions[j] * pair / bAvg2 });
   }));
   const out = {
-    radiation, formula: parts, z, atomsPerCell: total * z, fractions,
+    radiation, unitFm2: radiation === 'xray' ? ELECTRON_RADIUS ** 2 : 1, formula: parts, z, atomsPerCell: total * z, fractions,
     lengths: Object.fromEntries(els.map((el) => [el, amp[el][0]])),
     bAvg: re, bAvg2, b2Avg, bTot2, incoherent: bTot2 - b2Avg,
     laue: (bTot2 - bAvg2) / bAvg2, laueCoherent: (b2Avg - bAvg2) / bAvg2, weights,

@@ -352,7 +352,7 @@ export const pairDistributionTool = defineTool({
   description:
     'Reduces an open volume to the total-scattering functions, as the viewer\'s I(Q) view does with S(Q), F(Q) and G(r): I(|Q|) as powder_average gives it, normalised per atom with the composition, ' +
     'S(Q) = [I(Q)/α − ⟨b_tot²⟩]/⟨b⟩² + 1 (⟨b_tot²⟩ includes incoherent scattering; X-rays use f(Q)), F(Q) = Q[S(Q) − 1], and G(r) = 4πr[ρ(r) − ρ₀] = (2/π)∫F(Q)M(Q)sin(Qr)dQ (PDFgui/PDFgetX3 convention; Keen 2001, Peterson et al. 2021). ' +
-    'scale "adhoc" (default) fits α and removes a polynomial Q·P_n(Q), n = rpoly·Q_max/π, from F(Q) as PDFgetX3/PDFgetN3 do: a volume from a single crystal has no absolute scale, so S(Q) and G(r) are scaled only approximately (refine a scale factor when fitting) and below rpoly G(r) holds the correction\'s error; "absolute" takes the volume as barn sr⁻¹ per atom. ' +
+    'scale "adhoc" (default) fits α and removes a polynomial Q·P_n(Q), n = rpoly·Q_max/π, from F(Q) as PDFgetX3/PDFgetN3 do: a volume from a single crystal has no absolute scale, so S(Q) and G(r) are scaled only approximately (refine a scale factor when fitting) and below rpoly G(r) holds the correction\'s error; "absolute" takes the volume as barn sr⁻¹ per atom (X-rays: r_e²f² per atom, r_e² = 0.0794 barn, Compton already removed). ' +
     'Returns the coefficients (atomic fractions, ⟨b⟩², ⟨b²⟩, ⟨b_tot²⟩ in fm², the Laue term, Faber–Ziman weights summing to 1, ρ₀ from the cell), the Q window, α, a density check (the slope of G(r) below the first peak over −4πρ₀; 1 when the scale is right) and the curves sampled to `limit` points. ' +
     'voxel_spikes guards the shell means: the median over the Q window of the largest share one voxel gives its shell (clean volumes under 0.02; above 0.04 a warning: isolated hot voxels, most often at the coverage edge, dominate I(Q) and look like powder rings; build_mask with edge_radius 1–2 and outlier_k ≈ 5 first, then call again); it also warns of a single shell whose top voxel gives over a quarter and stands ≥ 20× above its brightest neighbour (an isolated hot voxel, unless a Bragg peak there is narrower than a voxel); voxel_spikes.note lists every shell where one voxel gives over a quarter, which a sharp low-multiplicity Bragg peak (such as 00l) can do as well. ' +
     'Not corrected: extinction of strong Bragg peaks, coverage gaps, multiple scattering, absorption, inelasticity, magnetic scattering. With the Bragg peaks masked the transform is diffuse-only, not G(r). output_path writes one function (.sq, .fq, .gr, or `function`) with a header of every value used.',
@@ -361,7 +361,7 @@ export const pairDistributionTool = defineTool({
     formula: z.string().min(1).describe('Composition per formula unit, fractional counts allowed for partial occupancy, e.g. "Fe3.26Ge2".'),
     z: z.number().positive().optional().describe('Formula units per cell (default 1), for ρ₀ = atoms per cell / cell volume.'),
     radiation: z.enum(['neutron', 'xray']).optional().describe('neutron (default; b from NIST, Sears 1992) or xray (f(Q) of Waasmaier & Kirfel 1995).'),
-    scale: z.enum(['adhoc', 'absolute']).optional().describe('adhoc (default, PDFgetX3/N3) or absolute (the volume already in barn sr⁻¹ per atom).'),
+    scale: z.enum(['adhoc', 'absolute']).optional().describe('adhoc (default, PDFgetX3/N3) or absolute (the volume already in barn sr⁻¹ per atom; X-rays as r_e²f², Compton removed).'),
     self_term: z.enum(['total', 'coherent']).optional().describe('Neutrons: subtract ⟨b_tot²⟩ (total, default, incoherent included) or ⟨b²⟩ (coherent only, PDFgetN3).'),
     bins: z.string().optional().describe('I(Q) shells as Mantid Rebin parameters, as powder_average (default: the shortest bin step in |Q|).'),
     split: z.number().int().min(1).max(4).optional().describe('Sub-cells per axis per voxel (default 2).'),
@@ -411,7 +411,7 @@ export const pairDistributionTool = defineTool({
       ...(red.rho0Note ? { rho0_note: red.rho0Note } : {}),
       q_window: { min: sq.qmin, max: sq.qmax, shells: sq.q.length },
       scale: { mode: sq.mode, alpha: sq.alpha, ...(sq.scaleDegree ? { smooth_alpha_degree: sq.scaleDegree, alpha_q_first_last: [sq.scale[0], sq.scale[sq.scale.length - 1]] } : {}), ...(sq.polynomial ? { polynomial_degree: sq.polynomial.degree, rpoly: sq.polynomial.rpoly } : {}),
-        note: sq.mode === 'adhoc' ? 'ad hoc (PDFgetX3): approximate, refine a scale factor when fitting' : 'absolute: the volume taken as barn sr⁻¹ per atom' },
+        note: sq.mode === 'adhoc' ? 'ad hoc (PDFgetX3): approximate, refine a scale factor when fitting' : `absolute: the volume taken as barn sr⁻¹ per atom${c.radiation === 'xray' ? ' (X-rays: r_e²f², r_e² = 0.0794 barn)' : ''}` },
       voxel_spikes: { median_single_voxel_share: sq.spikes.medianShare, threshold: SPIKE_MEDIAN_SHARE,
         shells_over_a_quarter: sq.spikes.shells.slice(0, 20).map(([q, s]) => ({ q, share: s })), ...(sq.spikes.warning ? { warning: sq.spikes.warning } : {}), ...(sq.spikes.note ? { note: sq.spikes.note } : {}) },
       density_check: red.check ? { ratio: red.check.ratio, r_range: [red.check.rmin, red.check.rmax] } : null,

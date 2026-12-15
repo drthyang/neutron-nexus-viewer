@@ -10,9 +10,10 @@
 //
 //   S(Q) = [I(Q)/α − ⟨b_tot²⟩] / ⟨b⟩² + 1.
 //
-// 'absolute': I is already in barn sr⁻¹ atom⁻¹ (α = 1). 'adhoc' (the default): a volume
-// from a single crystal has no absolute scale, and a smooth background has often been
-// subtracted, so α is fitted, I ≈ α ⟨b_tot²⟩, over the Q window, and a polynomial Q·P_n(Q)
+// 'absolute': I is already in barn sr⁻¹ atom⁻¹ (α = 1); for X-rays the self term is then
+// r_e²⟨f(Q)²⟩ (r_e² = 0.0794 barn), with Compton scattering already removed. 'adhoc' (the
+// default): a volume from a single crystal has no absolute scale, and a smooth background
+// has often been subtracted, so α is fitted, I ≈ α ⟨b_tot²⟩, over the Q window, and a polynomial Q·P_n(Q)
 // is fitted to F(Q) and subtracted (PDFgetX3 Eqs. 5–10). Its degree n = r_poly Q_max,inst / π
 // confines what it removes to r < r_poly in G(r); a fractional n averages the fits of degree
 // ⌊n⌋ and ⌈n⌉ by their distance from n. The scale is then only approximate: refine a scale
@@ -64,14 +65,14 @@ export function structureFactor(iq, comp, { mode = 'adhoc', self = 'total', qmin
     I[i] = intensity[k];
     dI[i] = sigma ? sigma[k] : NaN;
   });
-  // ⟨b⟩² and the self term per shell, in barn (X-rays: electrons² / 100, so the units cancel).
+  // ⟨b⟩² and the self term per shell, in barn (X-rays: electrons² × r_e²).
   const xray = comp.radiation === 'xray', selfOf = self === 'coherent' ? 'b2Avg' : 'bTot2';
   if (self !== 'total' && self !== 'coherent') throw new Error(`Unknown self term "${self}".`);
   const norm = new Float64Array(n), level = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const a = xray ? comp.at(q[i]) : comp;
-    norm[i] = a.bAvg2 / 100;
-    level[i] = (xray ? a.b2Avg : a[selfOf]) / 100;
+    norm[i] = a.bAvg2 * comp.unitFm2 / 100;
+    level[i] = (xray ? a.b2Avg : a[selfOf]) * comp.unitFm2 / 100;
   }
   // α: the least-squares fit of α·level to I (absolute: 1).
   // The ad hoc corrections fit coefficients that take the shape of F(Q), not only its scale:
@@ -312,7 +313,7 @@ export function pdfHeader(red, fn) {
     `# <b>^2 = ${num(c.bAvg2)}, <b^2> = ${num(c.b2Avg)}${c.radiation === 'xray' ? ' (e^2, Q = 0)' : `, <b_tot^2> = ${num(c.bTot2)} fm^2, Laue term ${num(c.laue)}`}; self term ${c.radiation === 'xray' ? '<f(Q)^2>' : sq.self === 'coherent' ? '<b^2>' : '<b_tot^2>'}`,
     `# Faber-Ziman weights ${c.weights.map(({ i, j, w }) => `${i}-${j} ${num(w)}`).join(', ')}`,
     `# rho0 = ${red.rho0 ? num(red.rho0) : 'unknown'} atoms/A^3`,
-    `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.scaleDegree ? `; smooth alpha(Q) = exp P_${sq.scaleDegree}(Q), from ${num(sq.scale[0])} to ${num(sq.scale[sq.scale.length - 1])}` : ''}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
+    `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.scaleDegree ? `; smooth alpha(Q) = exp P_${sq.scaleDegree}(Q), from ${num(sq.scale[0])} to ${num(sq.scale[sq.scale.length - 1])}` : ''}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : `absolute, the volume in barn/sr/atom${c.radiation === 'xray' ? ' (X-rays: r_e^2 f^2 per atom, r_e^2 = 0.0794 barn, Compton removed)' : ''}`}`,
     `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
     ...(sq.spikes?.warning ? [`# WARNING: ${sq.spikes.warning} (median single-voxel share ${num(sq.spikes.medianShare)})`] : []),
     ...(sq.spikes?.note ? [`# note: ${sq.spikes.note}`] : []),
