@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { readFileSync } from 'node:fs';
+
+import { NEUTRON } from '../js/neutron-data.js';
 import { composition, parseFormula, xrayFormFactor } from '../js/scattering.js';
 
 const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
@@ -51,9 +54,40 @@ test('neutron table: Sears / NIST values', () => {
 });
 
 test('absorbing nuclei: the pair weight is Re(b_i b_j*), and <|b|²> uses |b|²', () => {
+  // NIST / Sears: b(Gd) = 6.5 − 13.82i fm, b(Cd) = 4.87 − 0.70i fm.
   const gd = composition('Gd');
-  close(gd.bAvg2, 9.5 ** 2 + 13.6 ** 2, 1e-9, '|<b>|² Gd');
-  close(gd.b2Avg, 9.5 ** 2 + 13.6 ** 2, 1e-9, '<|b|²> Gd');
+  close(gd.bAvg2, 6.5 ** 2 + 13.82 ** 2, 1e-9, '|<b>|² Gd');
+  close(gd.b2Avg, 6.5 ** 2 + 13.82 ** 2, 1e-9, '<|b|²> Gd');
+  const gdcd = composition('GdCd');
+  const w = gdcd.weights.find(({ i, j }) => i === 'Gd' && j === 'Cd').w;
+  close(w, 2 * 0.25 * (6.5 * 4.87 + 13.82 * 0.70) / gdcd.bAvg2, 1e-9, 'W Gd–Cd');
+});
+
+test('neutron table: the NIST NCNR table of Sears (1992), not later revisions', () => {
+  // Review of #20 (P2): the table was periodictable 2.1.0's revised values for about 17 elements.
+  // From https://www.ncnr.nist.gov/resources/n-lengths/list.html (accessed 2026-12-15).
+  const nist = { Ti: [-3.438, 0], Mn: [-3.73, 0], Li: [-1.90, 0], V: [-0.3824, 0], He: [3.26, 0], Sc: [12.29, 0], Au: [7.63, 0],
+    Gd: [6.5, -13.82], Eu: [7.22, -1.26], Sm: [0.80, -1.65], Cd: [4.87, -0.70], B: [5.30, -0.213], Dy: [16.9, -0.276], D: [6.671, 0] };
+  for (const [el, [re, im]] of Object.entries(nist)) {
+    assert.deepEqual(NEUTRON[el].slice(0, 2), [re, im], el);
+  }
+});
+
+test('neutron table: σ_coh = 4π|b|² in every row, to the table’s rounding', () => {
+  // Each value as the table prints it: one unit in its last digit for σ_coh and for b. The NIST
+  // table's own Xe and Eu rows differ by 2.8% and 2.7%; every other row agrees.
+  const source = readFileSync(new URL('../js/neutron-data.js', import.meta.url), 'utf8');
+  const ulp = (s) => 10 ** -((s.split('.')[1] ?? '').length);
+  const rows = [...source.matchAll(/^  (\w+): \[([^\]]+)\]/gm)];
+  assert.equal(rows.length, Object.keys(NEUTRON).length);
+  const off = [];
+  for (const [, el, list] of rows) {
+    const [re, im, coh] = list.split(', ').map((s) => s.replace(/^-/, ''));
+    const b2 = Number(re) ** 2 + Number(im) ** 2, calc = 4 * Math.PI * b2 / 100;
+    const tol = ulp(coh) + (8 * Math.PI / 100) * (Number(re) * ulp(re) + Number(im) * ulp(im));
+    if (Math.abs(calc - Number(coh)) > tol) off.push(el);
+  }
+  assert.deepEqual(off, ['Xe', 'Eu']);
 });
 
 test('number density and atoms per cell', () => {

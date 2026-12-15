@@ -77,7 +77,8 @@ export function composition(formula, { radiation = 'neutron', z = 1, lengths = {
       const re = o?.b ?? row[0], im = o?.bi ?? (o ? 0 : row[1]);
       amp[el] = [re, im];
       // b_tot² = σ_s/4π in fm²: from the given σ_s, else |b|² + σ_inc/4π, so that the
-      // coherent part is exactly ⟨|b|²⟩ (the table's σ_coh is 4π|b|² to its rounding).
+      // coherent part is exactly ⟨|b|²⟩. The table's σ_coh is 4π|b|² to its rounding, except
+      // for Xe and Eu (2.8% and 2.7% lower), so σ_coh itself is not used.
       scatter[el] = o?.sigmaS != null ? o.sigmaS * 100 / (4 * Math.PI) : re * re + im * im + (o ? 0 : row[3]) * 100 / (4 * Math.PI);
     }
   }
