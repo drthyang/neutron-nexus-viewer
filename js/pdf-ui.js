@@ -2,7 +2,7 @@
 // scale, self term, Q and r ranges, r_poly, Lorch, ρ₀), the reduction of each dataset's I(Q)
 // with them (pdf.js), the curves the plot draws, and their text files.
 
-import { qWindow, reducePowder } from './pdf.js';
+import { pdfHeader, qWindow, reducePowder } from './pdf.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -147,18 +147,11 @@ export function setupTotalScattering(hooks) {
 
   /** A text file of `fn` for the datasets `sets` ([letter, name, series]), with `header` lines first. */
   function text(fn, sets, header) {
-    const f = FUNCTIONS[fn], red = sets[0][2].reduction, s = red.settings, c = red.comp, sq = red.sq;
-    const both = sets.length > 1, num = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(7))) : 'nan');
+    const f = FUNCTIONS[fn], red = sets[0][2].reduction, both = sets.length > 1;
+    const num = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(7))) : 'nan');
     const lines = [
       ...header,
-      `# ${f.label}, ${fn === 'gr' ? 'G(r) = 4*pi*r*[rho(r) - rho0] = (2/pi) Int F(Q) M(Q) sin(Qr) dQ' : fn === 'fq' ? 'F(Q) = Q[S(Q) - 1]' : 'S(Q) = [I/alpha - <b_tot^2>]/<b>^2 + 1'} (Keen 2001; Peterson et al. 2021)`,
-      `# composition ${s.formula}, Z = ${s.z}, ${c.radiation === 'xray' ? 'X-rays, f(Q) of Waasmaier & Kirfel (1995)' : 'neutrons, b of NIST (Sears 1992)'}`,
-      `# <b>^2 = ${num(c.bAvg2)}, <b^2> = ${num(c.b2Avg)}${c.radiation === 'xray' ? ' (e^2, Q = 0)' : `, <b_tot^2> = ${num(c.bTot2)} fm^2, Laue term ${num(c.laue)}`}; self term ${sq.self === 'coherent' ? '<b^2>' : '<b_tot^2>'}`,
-      `# Faber-Ziman weights ${c.weights.map(({ i, j, w }) => `${i}-${j} ${num(w)}`).join(', ')}`,
-      `# rho0 = ${red.rho0 ? num(red.rho0) : 'unknown'} atoms/A^3`,
-      `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
-      `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${fn === 'gr' ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
-      ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
+      ...pdfHeader(red, fn),
       `# ${both ? [f.columns[0], ...sets.flatMap(([k]) => [`${f.columns[1]}_${k}`, `${f.columns[2]}_${k}`])].join(' ') : f.columns.join(' ')}`,
     ];
     const first = sets[0][2];

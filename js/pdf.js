@@ -237,3 +237,48 @@ export function reducePowder(iq, settings, lattice) {
   }
   return { comp, rho0, sq, gr, check, settings: s };
 }
+
+const FN_TEXT = {
+  sq: 'S(Q) = [I/alpha - <b_tot^2>]/<b>^2 + 1',
+  fq: 'F(Q) = Q[S(Q) - 1]',
+  gr: 'G(r) = 4*pi*r*[rho(r) - rho0] = (2/pi) Int F(Q) M(Q) sin(Qr) dQ',
+  g: 'g(r) = 1 + G(r)/(4*pi*rho0*r)',
+  GK: 'G_K(r) = <b>^2 [g(r) - 1], barn (Keen)',
+  D: 'D(r) = <b>^2 G(r), barn/A^2 (Keen)',
+  T: 'T(r) = D(r) + 4*pi*rho0*r*<b>^2, barn/A^2 (Keen)',
+};
+
+/** The commented header lines of a file of `fn` ('sq', 'fq', 'gr', 'g', 'GK', 'D' or 'T') from reducePowder()'s `red`. */
+export function pdfHeader(red, fn) {
+  const s = red.settings, c = red.comp, sq = red.sq;
+  const num = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(7))) : 'nan');
+  const real = !['sq', 'fq'].includes(fn);
+  return [
+    `# ${FN_TEXT[fn]} (Keen 2001; Peterson et al. 2021)`,
+    `# composition ${s.formula}, Z = ${s.z}, ${c.radiation === 'xray' ? 'X-rays, f(Q) of Waasmaier & Kirfel (1995)' : 'neutrons, b of NIST (Sears 1992)'}`,
+    `# <b>^2 = ${num(c.bAvg2)}, <b^2> = ${num(c.b2Avg)}${c.radiation === 'xray' ? ' (e^2, Q = 0)' : `, <b_tot^2> = ${num(c.bTot2)} fm^2, Laue term ${num(c.laue)}`}; self term ${c.radiation === 'xray' ? '<f(Q)^2>' : sq.self === 'coherent' ? '<b^2>' : '<b_tot^2>'}`,
+    `# Faber-Ziman weights ${c.weights.map(({ i, j, w }) => `${i}-${j} ${num(w)}`).join(', ')}`,
+    `# rho0 = ${red.rho0 ? num(red.rho0) : 'unknown'} atoms/A^3`,
+    `# scale: ${sq.mode === 'adhoc' ? `ad hoc as PDFgetX3 (alpha = ${num(sq.alpha)}${sq.polynomial ? `, polynomial degree ${num(sq.polynomial.degree)}, rpoly = ${sq.polynomial.rpoly} A, qmaxinst = ${num(sq.polynomial.qmaxinst)}` : ', no polynomial'}); not absolute: refine a scale factor` : 'absolute, the volume in barn/sr/atom'}`,
+    `# qmin = ${num(sq.qmin)}, qmax = ${num(sq.qmax)} 1/A${real ? `; ${s.lorch ? 'Lorch modification' : 'no modification function'}; r from ${s.rmin} to ${s.rmax} step ${s.rstep} A` : ''}`,
+    ...(red.check ? [`# density check: slope of G(r) / (-4*pi*rho0) = ${num(red.check.ratio)} over ${num(red.check.rmin)}-${num(red.check.rmax)} A`] : []),
+  ];
+}
+
+/** One function of `red` as columns: { x, y, dy, names }. */
+export function pdfColumns(red, fn) {
+  const { sq, gr } = red;
+  if (fn === 'sq') return { x: sq.q, y: sq.S, dy: sq.dS, names: ['Q', 'S', 'dS'] };
+  if (fn === 'fq') return { x: sq.q, y: sq.F, dy: sq.dF, names: ['Q', 'F', 'dF'] };
+  if (fn === 'gr') return { x: gr.r, y: gr.G, dy: gr.dG, names: ['r', 'G', 'dG'] };
+  if (!(red.rho0 > 0)) throw new Error(`${fn} needs the number density ρ₀.`);
+  const c = convert(gr.r, gr.G, { rho0: red.rho0, bAvg2: red.comp.bAvg2 });
+  // σ scales with G: g by 1/(4πρ₀r), D and T by ⟨b⟩², G_K by ⟨b⟩²/(4πρ₀r).
+  const scale = (f) => Float64Array.from(gr.dG, (e, i) => e * f(gr.r[i]));
+  const b2 = red.comp.bAvg2 / 100, k = 4 * Math.PI * red.rho0;
+  if (fn === 'g') return { x: gr.r, y: c.g, dy: scale((r) => 1 / (k * r)), names: ['r', 'g', 'dg'] };
+  if (fn === 'GK') return { x: gr.r, y: c.GK, dy: scale((r) => b2 / (k * r)), names: ['r', 'G_K', 'dG_K'] };
+  if (fn === 'D') return { x: gr.r, y: c.D, dy: scale(() => b2), names: ['r', 'D', 'dD'] };
+  if (fn === 'T') return { x: gr.r, y: c.T, dy: scale(() => b2), names: ['r', 'T', 'dT'] };
+  throw new Error(`Unknown function "${fn}".`);
+}
