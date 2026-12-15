@@ -334,3 +334,13 @@ test('a correction with more coefficients than the shells can carry is refused, 
   assert.ok(structureFactor(iq, ni, { qmin: 20, qmax: 20.3, rpoly: 0 }).F.some((f) => Math.abs(f) > 0.1));
   assert.throws(() => structureFactor(iq, ni, { qmin: 20, qmax: 20.3, rpoly: 0, scaleDegree: 2 }), /coefficients.*to 3 shells/);
 });
+
+test('the spike guard takes the median of an even number of shells as the mean of the middle two', async () => {
+  const { spikeCheck } = await import('../js/pdf.js');
+  // Codex review of #20: shares 0.01 and 0.05 have the median 0.03, under the 0.04 threshold.
+  const iq = { top: Float64Array.of(0.01, 0.05) };
+  const r = spikeCheck(iq, [0, 1], [1, 2]);
+  close(r.medianShare, 0.03, 1e-12, 'median');
+  assert.equal(r.warning, null);
+  close(spikeCheck({ top: Float64Array.of(0.05, 0.01, 0.2) }, [0, 1, 2], [1, 2, 3]).medianShare, 0.05, 1e-12, 'odd');
+});

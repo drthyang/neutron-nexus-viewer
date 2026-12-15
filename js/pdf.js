@@ -361,7 +361,7 @@ export function spikeCheck(iq, keep, q) {
     if (t > SPIKE_SHELL_SHARE) shells.push([q[i], t]);
   });
   shares.sort((a, b) => a - b);
-  const medianShare = shares.length ? shares[shares.length >> 1] : NaN;
+  const h = shares.length >> 1, medianShare = !shares.length ? NaN : shares.length % 2 ? shares[h] : (shares[h - 1] + shares[h]) / 2;
   const warning = medianShare > SPIKE_MEDIAN_SHARE
     ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. Mask the coverage-edge voxels and the symmetry outliers (the mask's edge erosion 1–2 and outlier cut, build_mask edge_radius and outlier_k) before S(Q).`
     : shells.length
