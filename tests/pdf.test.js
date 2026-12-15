@@ -391,3 +391,26 @@ test('the spike guard takes the median of an even number of shells as the mean o
   assert.equal(r.warning, null);
   close(spikeCheck({ top: Float64Array.of(0.05, 0.01, 0.2) }, [0, 1, 2], [1, 2, 3]).medianShare, 0.05, 1e-12, 'odd');
 });
+
+test('the spike guard warns of one isolated hot voxel, and not of a sharp Bragg peak that spans its neighbours', () => {
+  // Codex re-check of #20: a 31³ grid, cubic a = 2π Å (|Q| = |hkl|), all 1 except (5,2,1) = 10⁶.
+  const axis31 = (letter) => ({ label: letter, frame: 'HKL', units: 'r.l.u.', basis: parseBasis(`[${[...'HKL'].map((x) => (x === letter ? x : 0))}]`),
+    edges: Float64Array.from({ length: 32 }, (_, i) => -15.5 + i) });
+  const dims = [axis31('H'), axis31('K'), axis31('L')], cell = { a: 2 * Math.PI, b: 2 * Math.PI, c: 2 * Math.PI, alpha: 90, beta: 90, gamma: 90 };
+  const at = (h, k, l) => (h + 15) + 31 * ((k + 15) + 31 * (l + 15));
+  const plan = powderPlan(dims, cell, { edges: Array.from({ length: 23 }, (_, i) => 1 + 0.5 * i), split: 1 });
+  const ni = composition('Ni'), window = { mode: 'absolute', qmin: 1, qmax: 12 };
+  const spiked = new Float32Array(31 ** 3).fill(1);
+  spiked[at(5, 2, 1)] = 1e6;
+  const s = structureFactor(powderAverage(spiked, [31, 31, 31], plan, [IDENTITY_MAP], null, null), ni, window).spikes;
+  assert.ok(s.medianShare < 0.04, 'the median alone misses it');
+  assert.match(s.warning ?? '', /5\.25/, 'an isolated hot voxel at |Q| 5.25 warns');
+  // A sharp Bragg peak five times its brightest neighbour, as the masked volume's 00l peak (5.1):
+  // it fills its shell but sits on a peak footprint, so it is a note, not a warning.
+  const bragg = new Float32Array(31 ** 3).fill(1);
+  bragg[at(5, 2, 1)] = 1e6;
+  for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) bragg[at(5 + a, 2 + b, 1 + c)] = 2e5;
+  const t = structureFactor(powderAverage(bragg, [31, 31, 31], plan, [IDENTITY_MAP], null, null), ni, window).spikes;
+  assert.equal(t.warning, null);
+  assert.match(t.note ?? '', /5\.25/);
+});

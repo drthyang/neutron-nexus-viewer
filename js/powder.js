@@ -285,7 +285,23 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
     coverage[b] = weight[b] * plan.voxel / shell;
     top[b] = sum[b] > 0 ? topPart[b] / sum[b] : NaN;
   }
-  return { edges: Float64Array.from(edges), intensity, sigma, voxels: weight, coverage, orbits, top, topVoxel };
+  // How far the top voxel stands above its brightest measured neighbour: a hot voxel stands
+  // alone, a Bragg peak spans a few voxels (Infinity when no neighbour is measured).
+  const isolation = new Float64Array(count).fill(NaN);
+  for (let b = 0; b < count; b++) {
+    const f = topVoxel[b];
+    if (f < 0) continue;
+    const p0 = f % n0, p1 = Math.floor(f / s1) % n1, p2 = Math.floor(f / s2);
+    let most = -Infinity;
+    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (let d = -1; d <= 1; d++) {
+      const q0 = p0 + d, q1 = p1 + c, q2 = p2 + a;
+      if ((!a && !c && !d) || q0 < 0 || q1 < 0 || q2 < 0 || q0 >= n0 || q1 >= n1 || q2 >= n2) continue;
+      const g = q0 + s1 * q1 + s2 * q2, v = volume[g];
+      if (v === v && (mask === null || !mask[g]) && v > most) most = v;
+    }
+    isolation[b] = most > 0 ? volume[f] / most : Infinity;
+  }
+  return { edges: Float64Array.from(edges), intensity, sigma, voxels: weight, coverage, orbits, top, topVoxel, isolation };
 }
 
 function det3(m) {

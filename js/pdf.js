@@ -350,22 +350,34 @@ export const SPIKE_MEDIAN_SHARE = 0.04;
 // Shells where one voxel gives more than a quarter of the sum are listed: in the masked
 // volumes none, after the edge mask alone a few (single interior spikes the outlier cut removes).
 export const SPIKE_SHELL_SHARE = 0.25;
+// Such a shell warns on its own when its voxel stands SPIKE_ISOLATION times above its brightest
+// measured neighbour. Measured: a sharp Bragg peak on a 6-fold axis (00l, masked TOPAZ volume)
+// 5.1; the hot voxels of two unmasked volumes, median 209 and 529 (up to 6×10⁵). Hot voxels that
+// come in clusters stand lower (down to 0.3) and are left to the median rule.
+export const SPIKE_ISOLATION = 20;
 
 /** The spike guard over the shells `keep` of `iq` (centres `q`): { medianShare, shells, warning }. */
 export function spikeCheck(iq, keep, q) {
   if (!iq.top) return { medianShare: NaN, shells: [], warning: null, note: null };
-  const shares = [], shells = [];
+  const shares = [], shells = [], isolated = [];
   keep.forEach((k, i) => {
     const t = iq.top[k];
     if (!Number.isFinite(t)) return;
     shares.push(t);
-    if (t > SPIKE_SHELL_SHARE) shells.push([q[i], t]);
+    if (t > SPIKE_SHELL_SHARE) {
+      shells.push([q[i], t]);
+      if (iq.isolation?.[k] >= SPIKE_ISOLATION) isolated.push([q[i], t, iq.isolation[k]]);
+    }
   });
   shares.sort((a, b) => a - b);
   const h = shares.length >> 1, medianShare = !shares.length ? NaN : shares.length % 2 ? shares[h] : (shares[h - 1] + shares[h]) / 2;
+  const fix = 'Mask the coverage-edge voxels and the symmetry outliers (the mask\'s edge erosion 1–2 and outlier cut, build_mask edge_radius and outlier_k) before S(Q).';
+  const list = (rows) => rows.slice(0, 6).map(([x]) => x.toFixed(2)).join(', ') + (rows.length > 6 ? ' …' : '');
   const warning = medianShare > SPIKE_MEDIAN_SHARE
-    ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. Mask the coverage-edge voxels and the symmetry outliers (the mask's edge erosion 1–2 and outlier cut, build_mask edge_radius and outlier_k) before S(Q).`
-    : null;
+    ? `In half the shells one voxel gives over ${Math.round(medianShare * 100)}% of the shell's intensity (clean volumes: under 2%): isolated hot voxels, most often at the edge of the measured region, dominate I(Q) and look like powder rings. ${fix}`
+    : isolated.length
+      ? `In ${isolated.length} shell${isolated.length === 1 ? '' : 's'} (|Q| ${list(isolated)} Å⁻¹) one voxel gives over a quarter of the intensity and stands at least ${SPIKE_ISOLATION} times above its brightest neighbour (up to ${Number(Math.max(...isolated.map((r) => r[2])).toPrecision(2))}×): a hot voxel, unless a Bragg peak there is narrower than a voxel. ${fix}`
+      : null;
   // Not a warning: a sharp Bragg peak of low multiplicity, such as 00l on a 6-fold axis, can
   // fill most of a narrow shell. Listed so that a remaining hot voxel can be told apart.
   const note = shells.length
