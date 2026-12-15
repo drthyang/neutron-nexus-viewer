@@ -268,8 +268,9 @@ export function powderAverage(volume, shape, plan, maps, mask = null, variance =
           weight[b] += c;
           sum[b] += c * mean;
           spread[b] += c * c * error;
-          // The orbit's largest member gives c·v_max/n_o of the shell's sum.
-          if (c * vmax / valid > topPart[b]) { topPart[b] = c * vmax / valid; topVoxel[b] = fmax; }
+          // The orbit's largest distinct member gives c·v_max·|stabilizer|/valid of the shell's sum:
+          // valid counts each distinct member |stabilizer| times, as its images repeat.
+          if (c * vmax * stab / valid > topPart[b]) { topPart[b] = c * vmax * stab / valid; topVoxel[b] = fmax; }
         }
       }
     }

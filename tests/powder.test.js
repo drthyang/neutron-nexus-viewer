@@ -304,3 +304,16 @@ test('shells, metric and refusals', () => {
   assert.throws(() => powderPlan(dims, hexCell, { bins: [1e-5] }), /shells/);
   assert.throws(() => powderPlan(dims, hexCell, { split: 5 }), /sub-cells/);
 });
+
+test('the largest single-voxel share counts a voxel once, whatever its stabilizer', () => {
+  // Codex review of #20: 20 equal voxels on the H axis, all in one shell. Each is fixed by
+  // the reflection k → −k, so it appears twice among its orbit's images.
+  const dims = [axis('H', 20, 1, 0.5), axis('K', 1, 1), axis('L', 1, 1)];
+  const volume = new Float32Array(20).fill(1);
+  const plan = powderPlan(dims, cubic, { edges: [0, 200], split: 1 });
+  const plain = powderAverage(volume, [1, 1, 20], plan, [IDENTITY_MAP], null, null);
+  const mirror = powderAverage(volume, [1, 1, 20], plan, indexMaps(closeGroup(parseOps('h,-k,l')), dims), null, null);
+  assert.ok(close(plain.top[0], 1 / 20), `identity: ${plain.top[0]}`);
+  assert.ok(close(mirror.top[0], 1 / 20), `with the mirror: ${mirror.top[0]}`);
+  assert.ok(close(mirror.intensity[0], plain.intensity[0]));
+});
