@@ -84,7 +84,7 @@ S(Q) = [I(Q)/α − ⟨b<sub>tot</sub>²⟩]/⟨b⟩² + 1,  F(Q) = Q[S(Q) − 1
 - The X-ray form factors match xraydb.
 - The transform of an analytic pair is exact to 10⁻⁵.
 - A finite window and the Lorch function match Simpson quadrature to 2·10⁻⁴.
-- A synthetic rock-salt crystal on a 241³ HKL grid (Gaussian Bragg peaks, Debye–Waller and self terms) goes through the viewer's powder average and the absolute normalisation. Its S(Q) is exact (10⁻³) away from Bragg peaks. Its G(r) matches the transform of its exact powder S(Q) within 1.2% of the largest G, converging with the voxel size (3.3% at 1/16 r.l.u.).
+- A synthetic rock-salt crystal on a 241³ HKL grid (Gaussian Bragg peaks, Debye–Waller and self terms) goes through the viewer's powder average and the absolute normalisation. Its S(Q) is exact (10⁻³) away from Bragg peaks. Its G(r) matches the transform of its exact powder S(Q) within 0.8% of the largest G, converging with the voxel size (2.9% at 1/16 r.l.u.).
 
 ## Comparing datasets
 

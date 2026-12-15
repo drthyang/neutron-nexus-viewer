@@ -170,8 +170,8 @@ test('known answer: a synthetic crystal volume reduces to the exact powder S(Q) 
     return { sq, G, Gx, err: maxAbs(G.G.map((g, i) => g - Gx[i])) / maxAbs(Gx) };
   });
   // Voxels hold one value each, so a Bragg peak (s = 0.15 Å⁻¹) is sampled on the grid; the
-  // error falls as the voxel shrinks (about as its square: 3.3% → 1.2% of the largest G).
-  assert.ok(errors[1].err < 0.02, `G(r), 1/24 r.l.u. voxels: max error ${errors[1].err} of the largest G`);
+  // error falls as the voxel shrinks (about as its square: 2.9% → 0.8% of the largest G).
+  assert.ok(errors[1].err < 0.012, `G(r), 1/24 r.l.u. voxels: max error ${errors[1].err} of the largest G`);
   assert.ok(errors[1].err < 0.6 * errors[0].err, `no convergence: ${errors[0].err} → ${errors[1].err}`);
   // The first neighbours, Na–Cl at a/2 = 2 Å and Na–Na, Cl–Cl at a/√2, where the exact G(r)
   // has them; with Q in 1–7.5 Å⁻¹ only, termination moves the peaks by up to 0.1 Å.
