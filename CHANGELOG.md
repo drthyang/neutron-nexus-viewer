@@ -15,8 +15,12 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
   the options, the files and the agent tool) when a few voxels, typically at the coverage edge, carry the shell means
   and look like powder rings, and suggests the mask's edge erosion and outlier cut.
   Saved as `.sq`, `.fq` and `.gr`. The agent tool
-  `pair_distribution` gives the same, with g, G_K, D and T. Validated on a synthetic crystal volume against its exact
-  S(Q) and G(r).
+  `pair_distribution` gives the same, with g, G_K, D and T (G(r) is returned as `g_r[].G`). Validated on a synthetic
+  crystal volume against its exact S(Q) and G(r). Neutron b and σ are the NIST NCNR table of Sears (1992) as printed
+  (b(Mn) = −3.73 fm, as MATERIA); the absolute X-ray scale and G_K, D, T use r_e² = 0.0794 barn per electron²; the ad hoc
+  α weights each shell by Q²ΔQ, so the Bragg-free stretch below the first peak does not bias it; shells without data
+  inside the Q window are named; each compared dataset uses its own cell for ρ₀; an isolated hot voxel warns from a 5%
+  share of its shell.
 - **Production tab: the colorbar can be hidden**, with a *Show colorbar* switch (on by default). The plot takes its
   room in the preview, SVG, PNG and PDF; the position and label are kept for when it is shown again.
 - **Production tab: MOTIF's 26 fonts**, or any other by name; one that is not installed is marked. The PDF embeds the
