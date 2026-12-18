@@ -44,6 +44,14 @@ Notable changes to the NeXus Viewer, newest first. The version is package.json's
   axis not shown whole, like `demo_300K_HK_L0_H-10to10_K-10to10_figure.svg`. Regions of one slice had the same name
   before. There is no `=`, and an axis like [H,H,0] is `HH0`, in the names of line cuts too.
 
+### Fixed
+
+- **Open in NEBULA3D hung after the site moved to drthyang.com.** The viewer opened NEBULA3D at
+  `drthyang.github.io/nebula3d/`, which now redirects to `drthyang.com/nebula3d/`; it then dropped the NEBULA3D tab's
+  replies, which came from an origin it had not opened, so it never sent the volume, and NEBULA3D waited on *Waiting
+  for the NeXus Viewer to send its volume…*. The viewer now opens NEBULA3D on its own site (one origin, no redirect),
+  and takes a reply from the tab it opened on either of the site's two origins (`js/nebula3d-link.js`).
+
 ### Removed
 
 - **Production tab: the page's own font.** A session that kept it opens in Helvetica.

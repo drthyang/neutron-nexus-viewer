@@ -17,6 +17,7 @@ import { setupRigaku } from './rigaku-ui.js';
 import { setupUBRefine } from './ub-refine-ui.js';
 import { IDENTITY_MAP } from './slab.js';
 import { foldsWhenApplied, gridSwitch, rowWraps } from './ui-rules.js';
+import { acceptsReplyFrom, nebula3dUrl } from './nebula3d-link.js';
 import { closeGroup, formatOp, indexMaps, metricChange, parseOps, PRESETS } from './symmetry.js';
 import { keepCentreIn, panWindow, pinchRange, wheelZoomFactor, zoomRange, zoomWindow } from './viewzoom.js';
 
@@ -104,8 +105,9 @@ let exportJob = null, handoff = null;
 let reindexUI = null;
 // The Refine the UB dialog (ub-refine-ui.js): { handle, refresh, reset }.
 let ubRefineUI = null;
-// ?nebula3d= points Open in NEBULA3D at another deployment (a local dev server).
-const NEBULA3D_URL = new URLSearchParams(location.search).get('nebula3d') || 'https://drthyang.github.io/nebula3d/';
+// Open in NEBULA3D opens NEBULA3D on this viewer's own site (nebula3d-link.js);
+// ?nebula3d= points it at another deployment (a local dev server).
+const NEBULA3D_URL = nebula3dUrl(location.search, location.href);
 const newLayer = () => ({ data: null, version: 0, busy: false, wanted: null, image: null, imageKey: null, error: '' });
 const others = () => slots.filter(Boolean);
 const readyOthers = () => slots.filter((d) => d?.ready);
@@ -2483,7 +2485,10 @@ function onHandoffMessage(data) {
 
 addEventListener('message', (e) => {
   const h = handoff;
-  if (h?.win && e.source === h.win && e.origin === h.origin) onHandoffMessage(e.data);
+  if (!h?.win || e.source !== h.win || !acceptsReplyFrom(e.origin, h.origin)) return;
+  // A tab redirected to the site's other origin answers from there: post to it there from now on.
+  h.origin = e.origin;
+  onHandoffMessage(e.data);
 });
 
 // ---- 3-D view ---------------------------------------------------------------------------

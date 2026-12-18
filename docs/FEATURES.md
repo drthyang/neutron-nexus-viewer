@@ -41,7 +41,7 @@ What the viewer is for, everything it does with links to the details, and a firs
 
 ## A first session
 
-1. Open the [live app](https://drthyang.github.io/neutron-nexus-viewer/) and choose a `.nxs` file, or drop one on the page.
+1. Open the [live app](https://drthyang.com/neutron-nexus-viewer/) and choose a `.nxs` file, or drop one on the page.
 2. Pick a Laue class under **Processing → Symmetry averaging**, and apply a
    **Mask** if detector edges show up as bright rims.
 3. Click a slice to move the other two through that point. Zoom with Ctrl/⌘ + scroll
@@ -52,4 +52,4 @@ What the viewer is for, everything it does with links to the details, and a firs
    appears in the fourth view, and follows the slice as you move it.
 5. To compare, click **Compare…** next to the file in the top bar and open a second file: each slice is split along its diagonal. Add a third and fourth file to share each slice in quadrants.
 6. For a 3D-ΔPDF, choose **Open in NEBULA3D** in the **Export** section:
-   [NEBULA3D](https://drthyang.github.io/nebula3d/) opens with the volume loaded.
+   [NEBULA3D](https://drthyang.com/nebula3d/) opens with the volume loaded.

@@ -150,7 +150,7 @@ Axes are drawn with the reciprocal metric of the cell. Axes that share a unit ha
 
 ### Zoom and pan
 
-Every slice zooms and pans the same way in any click mode, as the slice views in [NEBULA3D](https://drthyang.github.io/nebula3d/) do, and as an embedded map does. The **?** beside the click modes lists the gestures (see [The gesture card](#the-gesture-card)).
+Every slice zooms and pans the same way in any click mode, as the slice views in [NEBULA3D](https://drthyang.com/nebula3d/) do, and as an embedded map does. The **?** beside the click modes lists the gestures (see [The gesture card](#the-gesture-card)).
 
 - **Wheel**: when the page cannot scroll (the views fill the window), the wheel zooms about the pointer. When it can (a short window, or the stacked views on a narrow screen), a plain wheel or two-finger scroll over a view scrolls the page, and the view says *Use [Ctrl] + scroll to zoom* (*[⌘]* on Apple platforms, drawn as a key cap) for a moment; **Ctrl/⌘ + wheel** zooms about the pointer. A trackpad **pinch** zooms too (Chrome, Edge and Firefox send it as Ctrl + wheel; Safari's pinch gestures are read too). One wheel notch is a factor 2 in any browser; a trackpad zooms smoothly. A sideways scroll is left to the page.
 - **Drag**: a **Shift-drag** or a **middle-button drag** pans; on a touch screen, two fingers pinch and pan, on a slice or a plot alike. The window's centre stays on the data, so a slice cannot be dragged off screen.

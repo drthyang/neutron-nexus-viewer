@@ -1,6 +1,6 @@
 # NeXus Viewer
 
-[![Live demo](https://img.shields.io/badge/demo-live-2563eb)](https://drthyang.github.io/neutron-nexus-viewer/)
+[![Live demo](https://img.shields.io/badge/demo-live-2563eb)](https://drthyang.com/neutron-nexus-viewer/)
 [![Tests](https://github.com/drthyang/neutron-nexus-viewer/actions/workflows/test.yml/badge.svg)](https://github.com/drthyang/neutron-nexus-viewer/actions/workflows/test.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-3c8c3c)](LICENSE)
 
@@ -25,8 +25,8 @@ line cuts and I(Q) of reduced data, with nothing to install and files that never
 
 ## Quick start
 
-Open **[drthyang.github.io/neutron-nexus-viewer](https://drthyang.github.io/neutron-nexus-viewer/)**
-and drop a `.nxs` file on the page, or open [the example](https://drthyang.github.io/neutron-nexus-viewer/?demo),
+Open **[drthyang.com/neutron-nexus-viewer](https://drthyang.com/neutron-nexus-viewer/)**
+and drop a `.nxs` file on the page, or open [the example](https://drthyang.com/neutron-nexus-viewer/?demo),
 a synthetic hexagonal crystal at 300 K and 10 K.
 To run it locally, serve the folder (`python3 -m http.server 8000`). A first session, step by step,
 is in [Features](docs/FEATURES.md#a-first-session).
